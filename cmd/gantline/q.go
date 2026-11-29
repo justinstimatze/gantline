@@ -89,7 +89,10 @@ func queueCmd(s tmux.Server, args []string) {
 		fmt.Fprintln(os.Stderr, "gantline q:", err)
 		os.Exit(1)
 	}
-	startRunner(id, key, it, logf)
+	if err := startRunner(id, key, it, logf); err != nil {
+		fmt.Fprintln(os.Stderr, "gantline:", err)
+		os.Exit(1)
+	}
 	fmt.Printf("gantline q: %s queued for %s; typed once the turn ends and checked. Outcome: `gantline status` or %s\n",
 		it.ID, id, tildePath(logf.Name()))
 }
@@ -97,7 +100,7 @@ func queueCmd(s tmux.Server, args []string) {
 // startRunner starts a detached runner for the pane (`q --run`); it exits
 // at once if one is already working the queue. Detached (setsid), it
 // outlives the claude process that queued the item, which a relaunch kills.
-func startRunner(id, key string, it queue.Item, logf *os.File) {
+func startRunner(id, key string, it queue.Item, logf *os.File) error {
 	self, err := os.Executable()
 	if err == nil {
 		cmd := exec.Command(self, "q", "--run", "--pane", id)
@@ -107,9 +110,9 @@ func startRunner(id, key string, it queue.Item, logf *os.File) {
 	}
 	if err != nil {
 		queue.Set(key, it.ID, queue.Failed, "could not start the runner: "+err.Error())
-		fmt.Fprintln(os.Stderr, "gantline:", err)
-		os.Exit(1)
+		return err
 	}
+	return nil
 }
 
 // rearm is model's default follow-up: a relaunch ends everything the old
@@ -150,28 +153,39 @@ func modelOrRestart(s tmux.Server, name string, args []string) {
 		fmt.Fprintln(os.Stderr, prefix, err)
 		os.Exit(1)
 	}
-	// Check now that the session can be relaunched, so a refusal (print
-	// mode, an unknown flag) reaches the caller instead of the queue log.
+	it, code, err := queueRelaunch(s, id, key, fs.Arg(0), *then, *timeout, logf)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, prefix, err)
+		os.Exit(code)
+	}
+	fmt.Printf("%s %s queued for %s; the session restarts on %s once the turn ends. Outcome: `gantline status` or %s\n",
+		prefix, it.ID, id, fs.Arg(0), tildePath(logf.Name()))
+}
+
+// queueRelaunch checks the session can be relaunched on model, so a refusal
+// (print mode, an unknown flag) reaches the caller instead of the queue log,
+// then queues the relaunch and starts the runner. On error, code is the
+// exit status the CLI uses.
+func queueRelaunch(s tmux.Server, id, key, model, then string, timeout time.Duration, logf *os.File) (it queue.Item, code int, err error) {
 	out, err := s.Run("display-message", "-p", "-t", id, "#{pane_pid}")
 	if err == nil {
 		pid, _ := strconv.Atoi(strings.TrimSpace(out))
 		var sess relaunch.Session
 		if sess, err = relaunch.Find(pid); err == nil {
-			_, err = relaunch.Argv(sess.Argv, sess.ID, fs.Arg(0))
+			_, err = relaunch.Argv(sess.Argv, sess.ID, model)
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, prefix, err)
-		os.Exit(1)
+		return it, 1, err
 	}
-	it, err := queue.AddModel(key, fs.Arg(0), *then, *timeout, idleNow(s, id, key), time.Now())
+	it, err = queue.AddModel(key, model, then, timeout, idleNow(s, id, key), time.Now())
 	if err != nil {
-		fmt.Fprintln(os.Stderr, prefix, err)
-		os.Exit(2)
+		return it, 2, err
 	}
-	startRunner(id, key, it, logf)
-	fmt.Printf("%s %s queued for %s; the session restarts on %s once the turn ends. Outcome: `gantline status` or %s\n",
-		prefix, it.ID, id, fs.Arg(0), tildePath(logf.Name()))
+	if err := startRunner(id, key, it, logf); err != nil {
+		return it, 1, err
+	}
+	return it, 0, nil
 }
 
 // idleNow reports whether the pane is idle right now: the screen shows its

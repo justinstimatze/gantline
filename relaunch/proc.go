@@ -59,6 +59,16 @@ func Find(panePID int) (Session, error) {
 	return s, nil
 }
 
+// FindPID returns the pid of the single claude process at or under panePID.
+// Unlike Find it needs no session record, so it works for a read-only check.
+func FindPID(panePID int) (int, error) {
+	tree, err := proc.Snapshot()
+	if err != nil {
+		return 0, err
+	}
+	return findClaude(tree, panePID)
+}
+
 func findClaude(tree proc.Tree, pid int) (int, error) {
 	if isClaude(pid) {
 		return pid, nil

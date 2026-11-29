@@ -110,6 +110,7 @@ Control yourself (flags go before the command text):
   q       [--pane P] [--then TEXT] [--timeout D] '<slash command>'
   q       [--pane P] --show <id> [--screen]  what a queued command printed
   restart [--pane P] [--then TEXT] [--timeout D]
+  restart [--pane P] --if-rss-over SIZE [--dry-run]   from a Stop hook: restart only above SIZE resident
   model   [--pane P] [--then TEXT] [--timeout D] <model>
 
 Other panes:
