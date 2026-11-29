@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/justinstimatze/gantline/internal/audit"
+	"github.com/justinstimatze/gantline/internal/proc"
 	"github.com/justinstimatze/gantline/journal"
 	"github.com/justinstimatze/gantline/queue"
 	"github.com/justinstimatze/gantline/relaunch"
@@ -105,6 +106,7 @@ type rssInput struct {
 	LastRestart    time.Time    // zero if none
 	Transcript     string
 	BoxEmpty       bool
+	BusyShell      string // description of a live background Bash task, "" if none
 	Now            time.Time
 }
 
@@ -123,6 +125,9 @@ func rssDecide(in rssInput) (bool, string) {
 	}
 	if !in.LastRestart.IsZero() && in.Now.Sub(in.LastRestart) < rssCooldown {
 		return false, fmt.Sprintf("rss-restart skipped (%s): last one %s ago, under %s", over, in.Now.Sub(in.LastRestart).Round(time.Minute), rssCooldown)
+	}
+	if in.BusyShell != "" {
+		return false, fmt.Sprintf("rss-restart skipped (%s): a background Bash task is running: %s", over, in.BusyShell)
 	}
 	if active, f := subagentsActive(in.Transcript, in.Now); active {
 		return false, fmt.Sprintf("rss-restart skipped (%s): subagent %s is still active", over, f)
@@ -244,6 +249,12 @@ func rssRestart(s tmux.Server, pane, sizeArg string, dryRun bool) {
 	}
 	in := rssInput{RSS: rss, Threshold: threshold, Items: items, LastRestart: readLastRestart(key),
 		Transcript: transcript, BoxEmpty: boxEmpty, Now: time.Now()}
+	if tree, err := proc.Snapshot(); err == nil {
+		in.BusyShell = busyShell(tree, pid, selfAncestors(tree), func(p int) string {
+			a, _ := proc.Argv(p)
+			return strings.Join(a, " ")
+		})
+	}
 	act, reason := rssDecide(in)
 	if dryRun && reason == "" {
 		fmt.Printf("gantline restart (dry run): claude pid %d rss %dM, under the %dM threshold: would do nothing\n", pid, rss>>20, threshold>>20)
@@ -277,4 +288,71 @@ func rssRestart(s tmux.Server, pane, sizeArg string, dryRun bool) {
 		logLine("rss-restart: %v", err)
 	}
 	logLine("%s as %s", reason, it.ID)
+}
+
+// shellSnapshot marks the Bash tool's shells: Claude Code starts each as
+// `/bin/bash -c source <...>/.claude/shell-snapshots/snapshot-...`.
+const shellSnapshot = "/shell-snapshots/snapshot-"
+
+// busyShell describes the first live background Bash task among claude's
+// children, or returns "". A task is a child running a shell-snapshot bash;
+// MCP servers are not. A shell whose only descendants are dispatch-wait is
+// ignored (the restart follow-up re-arms it), and so is any shell in self,
+// the hook's own ancestry. A shell with no descendants counts: it may be a
+// loop between its sleeps. args gives a process's command line.
+func busyShell(tree proc.Tree, claude int, self map[int]bool, args func(int) string) string {
+	for _, c := range tree[claude] {
+		if self[c] {
+			continue
+		}
+		cmd := args(c)
+		if !strings.Contains(cmd, shellSnapshot) {
+			continue
+		}
+		var desc []int
+		var walk func(int)
+		walk = func(p int) {
+			for _, k := range tree[p] {
+				desc = append(desc, k)
+				walk(k)
+			}
+		}
+		walk(c)
+		waiting := len(desc) > 0
+		for _, d := range desc {
+			if !strings.Contains(args(d), "dispatch-wait") {
+				waiting = false
+			}
+		}
+		if waiting {
+			continue
+		}
+		what := cmd
+		for _, d := range desc {
+			if !strings.Contains(args(d), "dispatch-wait") {
+				what = args(d)
+				break
+			}
+		}
+		if r := []rune(what); len(r) > 100 {
+			what = "..." + string(r[len(r)-100:])
+		}
+		return fmt.Sprintf("pid %d %s", c, what)
+	}
+	return ""
+}
+
+// selfAncestors is this process and every ancestor of it.
+func selfAncestors(tree proc.Tree) map[int]bool {
+	parent := map[int]int{}
+	for p, kids := range tree {
+		for _, k := range kids {
+			parent[k] = p
+		}
+	}
+	self := map[int]bool{}
+	for p := os.Getpid(); p > 1 && !self[p]; p = parent[p] {
+		self[p] = true
+	}
+	return self
 }

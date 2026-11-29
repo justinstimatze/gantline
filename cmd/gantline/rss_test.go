@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justinstimatze/gantline/internal/proc"
 	"github.com/justinstimatze/gantline/queue"
 )
 
@@ -100,6 +101,9 @@ func TestRSSDecideGuards(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "s", "subagents"), 0o755)
 	os.WriteFile(filepath.Join(dir, "s", "subagents", "agent-x.jsonl"), nil, 0o600)
 
+	shell := base
+	shell.BusyShell = "pid 9 tofu apply"
+
 	for name, c := range map[string]struct {
 		in   rssInput
 		act  bool
@@ -109,6 +113,7 @@ func TestRSSDecideGuards(t *testing.T) {
 		"restart under 6 h":   {cooled, false, "ago, under 6h"},
 		"restart over 6 h":    {cooledOK, true, "queued"},
 		"subagent active":     {busy, false, "subagent agent-x.jsonl"},
+		"background bash":     {shell, false, "background Bash task is running: pid 9 tofu apply"},
 		"input box not empty": {draft, false, "input box is not empty"},
 	} {
 		act, why := rssDecide(c.in)
@@ -129,5 +134,44 @@ func TestRSSRestartState(t *testing.T) {
 	}
 	if got := readLastRestart("k"); !got.Equal(at) {
 		t.Fatalf("round trip: %v != %v", got, at)
+	}
+}
+
+func TestBusyShell(t *testing.T) {
+	const snap = "/bin/bash -c source /h/.claude/shell-snapshots/snapshot-bash-1-x.sh && eval 'CMD'"
+	cmds := map[int]string{
+		1: "claude", 10: "uv run server.py", 11: "python3 server.py", 12: "node mcp.js",
+		20: snap, 21: "python3 /m/mcp-dispatch/bin/dispatch-wait",
+		30: snap, 31: "tofu apply -auto-approve", 32: "terraform-provider",
+		40: snap,           // a loop with no child at this instant
+		50: snap, 51: "ps", // the hook's own shell
+	}
+	args := func(p int) string { return cmds[p] }
+	tree := func(kids map[int][]int) proc.Tree { return proc.Tree(kids) }
+
+	// MCP servers only, and a shell whose sole descendant is dispatch-wait.
+	t1 := tree(map[int][]int{1: {10, 12, 20}, 10: {11}, 20: {21}})
+	if got := busyShell(t1, 1, nil, args); got != "" {
+		t.Fatalf("mcp servers and dispatch-wait: want none, got %q", got)
+	}
+	// A long tofu apply under a snapshot shell.
+	t2 := tree(map[int][]int{1: {10, 20, 30}, 20: {21}, 30: {31, 32}})
+	if got := busyShell(t2, 1, nil, args); !strings.Contains(got, "pid 30 tofu apply") {
+		t.Fatalf("tofu apply: got %q", got)
+	}
+	// dispatch-wait plus anything else is busy.
+	t3 := tree(map[int][]int{1: {20}, 20: {21, 31}})
+	if got := busyShell(t3, 1, nil, args); !strings.Contains(got, "tofu apply") {
+		t.Fatalf("dispatch-wait beside another command: got %q", got)
+	}
+	// A shell with no descendants (a polling loop) counts.
+	t4 := tree(map[int][]int{1: {40}})
+	if got := busyShell(t4, 1, nil, args); !strings.Contains(got, "pid 40") {
+		t.Fatalf("childless shell: got %q", got)
+	}
+	// The caller's own ancestry is never a background task.
+	t5 := tree(map[int][]int{1: {50}, 50: {51}})
+	if got := busyShell(t5, 1, map[int]bool{50: true, 51: true}, args); got != "" {
+		t.Fatalf("own shell: got %q", got)
 	}
 }
