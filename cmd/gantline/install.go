@@ -152,12 +152,16 @@ func isGantlineStatusLine(raw json.RawMessage) bool {
 	return strings.Contains(sl.Command, "gantline statusline")
 }
 
-// jqFilter drops every hook entry whose command runs `gantline hook`, and
-// any matcher group left empty, so install is idempotent and uninstall
+// dropGantline defines the jq helpers that find gantline's hook entries.
+// gl matches any command that runs `gantline hook`, including one another
+// tool wrapped (`demurrage run -- '/path/gantline hook'`); plain matches
+// only the bare `<path> hook [event]` form install writes. strip(f) drops
+// the entries f matches and any matcher group left empty, so uninstall
 // leaves the other hooks as they were.
 const dropGantline = `
-def gl: ((.command // "") | test("gantline(\"|')? hook( |$)"));
-def strip: if .hooks then .hooks |= with_entries(.value |= (map(.hooks |= map(select(gl | not))) | map(select((.hooks | length) > 0)))) | .hooks |= with_entries(select((.value | length) > 0)) else . end;
+def gl: ((.command // "") | test("gantline[\"']? hook([ \"';]|$)"));
+def plain: ((.command // "") | test("^[\"']?[^ ;]*gantline[\"']? hook( [A-Za-z]+)?$"));
+def strip(f): if .hooks then .hooks |= with_entries(.value |= (map(.hooks |= map(select(f | not))) | map(select((.hooks | length) > 0)))) | .hooks |= with_entries(select((.value | length) > 0)) else . end;
 `
 
 // installSettings returns settings with gantline's hooks added and the
@@ -186,7 +190,12 @@ func installSettings(orig []byte, self string) ([]byte, error) {
 	case prev.StatusLine.Command != "":
 		wrap += " -- sh -c " + shellQuote(prev.StatusLine.Command)
 	}
-	filter := dropGantline + `strip | .hooks = ((.hooks // {}) as $h | reduce ($add | keys_unsorted[]) as $ev ($h; .[$ev] = ((.[$ev] // []) + [$add[$ev]])))
+	// Bare entries are replaced, so install is idempotent and an old form
+	// (`hook stop`) is updated. An event whose gantline entry another tool
+	// wrapped keeps that entry and gets no second one: the wrapper already
+	// runs `gantline hook`, and adding a bare entry would run it twice.
+	filter := dropGantline + `strip(plain) | .hooks = ((.hooks // {}) as $h | reduce ($add | keys_unsorted[]) as $ev ($h;
+	if ((.[$ev] // []) | any(.[]; (.hooks // []) | any(.[]; gl))) then . else .[$ev] = ((.[$ev] // []) + [$add[$ev]]) end))
 | if $wrap != "" then .statusLine = ((.statusLine // {"type": "command"}) + {"command": $wrap}) else . end`
 	return runJQ(orig, filter, "--argjson", "add", string(addJSON), "--arg", "wrap", wrap)
 }
@@ -211,7 +220,7 @@ func uninstallSettings(orig []byte, path string) ([]byte, error) {
 			}
 		}
 	}
-	filter := dropGantline + `strip
+	filter := dropGantline + `strip(gl)
 | if ((.statusLine.command // "") | test("gantline statusline")) then (if $sl == null then del(.statusLine) else .statusLine = $sl end) else . end`
 	return runJQ(orig, filter, "--argjson", "sl", restore)
 }

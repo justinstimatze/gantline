@@ -121,3 +121,48 @@ func writeRecordForTest(t *testing.T, settings, statusLine string) {
 		t.Fatal(err)
 	}
 }
+
+// A gantline entry another tool wrapped (demurrage times every hook by
+// running it inside `demurrage run -- '<cmd>'`) already runs `gantline
+// hook`: install keeps it and adds no bare entry beside it, which would
+// run the hook twice; uninstall removes it.
+func TestInstallKeepsWrappedEntry(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not installed")
+	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const self = "/opt/gl/gantline"
+	const wrapped = `if [ -x '/b/demurrage' ]; then '/b/demurrage' run --async -- '/opt/gl/gantline hook'; else eval '/opt/gl/gantline hook'; fi`
+	in := `{"hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": ` + strconvQuote(wrapped) + `, "async": true}]}]}}`
+	out, err := installSettings([]byte(in), self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	var stop []string
+	for _, g := range got.Hooks["Stop"] {
+		for _, h := range g.Hooks {
+			stop = append(stop, h.Command)
+		}
+	}
+	if len(stop) != 1 || stop[0] != wrapped {
+		t.Errorf("Stop hooks = %q, want only the wrapped entry", stop)
+	}
+	if len(got.Hooks) != len(hookEvents) {
+		t.Errorf("install wrote %d events, want %d", len(got.Hooks), len(hookEvents))
+	}
+	back, err := uninstallSettings(out, "/s/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(back), "gantline") {
+		t.Errorf("uninstall left a gantline entry:\n%s", back)
+	}
+}
+
+func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
