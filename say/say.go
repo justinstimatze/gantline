@@ -280,7 +280,7 @@ func ClearOwn(s tmux.Server, pane, text string) bool {
 		return false
 	}
 	in, ok := screen.Input(c)
-	if !ok || in == "" || !(screen.SameText(in, text) || screen.TailMatches(c, text)) {
+	if !ok || in == "" || !ownText(c, in, text) {
 		return false
 	}
 	clearBox(s, pane)
@@ -290,6 +290,22 @@ func ClearOwn(s tmux.Server, pane, text string) bool {
 	}
 	in, _ = screen.Input(c)
 	return in == ""
+}
+
+// ownText reports whether the box's text in is what the caller typed, or
+// the start of it: a delivery cut off part way leaves the first part, and a
+// "!" command whose text was cleared leaves shell mode on (ShellEmpty). A
+// partial match needs 8 non-space characters, so a person's short draft is
+// never taken for the start of a command.
+func ownText(capture, in, text string) bool {
+	if screen.SameText(in, text) || screen.TailMatches(capture, text) {
+		return true
+	}
+	if in == screen.ShellEmpty {
+		return strings.HasPrefix(text, "!")
+	}
+	i, t := strings.ReplaceAll(in, " ", ""), strings.ReplaceAll(text, " ", "")
+	return len(i) >= 8 && strings.HasPrefix(t, i)
 }
 
 // SubmitOwn presses Enter on text the caller typed that reached the box
@@ -316,10 +332,17 @@ func clearBox(s tmux.Server, pane string) {
 		if err != nil {
 			return
 		}
-		if in, _ := screen.Input(c); in == "" {
+		in, _ := screen.Input(c)
+		if in == "" {
 			return
 		}
-		s.Run("send-keys", "-t", pane, "C-u")
+		// C-u empties the text but not shell mode; Backspace in the empty
+		// box turns shell mode off.
+		key := "C-u"
+		if in == screen.ShellEmpty {
+			key = "BSpace"
+		}
+		s.Run("send-keys", "-t", pane, key)
 		time.Sleep(50 * time.Millisecond)
 	}
 }

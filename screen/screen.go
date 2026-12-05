@@ -11,6 +11,36 @@ import "strings"
 // followed by U+00A0, not an ordinary space.
 const promptMarker = "❯"
 
+// shellMarker starts the input-box line in shell mode, which a "!" typed
+// into an empty box turns on: Claude Code 2.1.336 draws "!" plus U+00A0 in
+// place of "❯" and does not show the typed "!" as text. C-u then empties
+// the text but leaves shell mode on (the box reads `! Try "…"`), and one
+// Backspace in the empty box turns it off. Input reports shell mode by
+// putting "!" back in front of the text, so a typed "! cmd" reads back as
+// itself.
+const shellMarker = "!"
+
+// ShellEmpty is what Input returns for an empty box in shell mode.
+const ShellEmpty = shellMarker
+
+// promptPrefix cuts the input-box marker off a line, in either mode. NBSP
+// after the marker has already become a space in Cut's lines, but not in
+// Plain's input, so both are accepted.
+func promptPrefix(line string) (rest string, shell, ok bool) {
+	if rest, ok := strings.CutPrefix(line, promptMarker); ok {
+		return rest, false, true
+	}
+	for _, sep := range []string{" ", " "} {
+		if rest, ok := strings.CutPrefix(line, shellMarker+sep); ok {
+			return rest, true, true
+		}
+	}
+	if line == shellMarker {
+		return "", true, true
+	}
+	return "", false, false
+}
+
 // Placeholders Claude Code shows in an empty input box.
 var placeholders = []string{
 	`Try "`, // e.g. Try "refactor <filepath>"
@@ -31,7 +61,12 @@ func Input(capture string) (text string, found bool) {
 	if len(lines) == 0 {
 		return "", false
 	}
-	rest, _ := strings.CutPrefix(lines[0], promptMarker)
+	// A scrolled box's first row has no marker (the ❯ row is off screen):
+	// keep it whole.
+	rest, shell, ok := promptPrefix(lines[0])
+	if !ok {
+		rest = lines[0]
+	}
 	parts := []string{trim(rest)}
 	for _, l := range lines[1:] {
 		parts = append(parts, trim(l))
@@ -39,8 +74,14 @@ func Input(capture string) (text string, found bool) {
 	text = strings.Join(parts, "")
 	for _, p := range placeholders {
 		if strings.HasPrefix(text, p) {
+			if shell {
+				return ShellEmpty, true
+			}
 			return "", true
 		}
+	}
+	if shell {
+		text = shellMarker + text
 	}
 	if l.HiddenAbove {
 		text = Hidden + text

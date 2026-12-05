@@ -322,3 +322,32 @@ func TestTailMatchesOverflowWithStaleRows(t *testing.T) {
 		t.Fatal("TailMatches on a box that is not overflowed")
 	}
 }
+
+// Shell mode, drawn the way Claude Code 2.1.336 does: "!" plus U+00A0 in
+// place of "❯", the placeholder dim, and the typed "!" not shown as text.
+func TestInputShellMode(t *testing.T) {
+	empty := "  Claude Code\n" + rule + "\n! \x1b[2m\x1b[39mTry \"how do I log an error?\"\x1b[0m\n" + rule + "\n  ! for shell mode\n"
+	if in, ok := Input(Plain(empty)); !ok || in != ShellEmpty {
+		t.Fatalf("empty shell-mode box = %q (found %v), want %q", in, ok, ShellEmpty)
+	}
+	typed := "  Claude Code\n" + rule + "\n! \x1b[39m bash /a/very/long/scratchpad/path/install-fix.sh\n" + rule + "\n  ! for shell mode\n"
+	in, ok := Input(Plain(typed))
+	if !ok {
+		t.Fatal("shell-mode box with a command not found")
+	}
+	if !SameText(in, "! bash /a/very/long/scratchpad/path/install-fix.sh") {
+		t.Fatalf("shell-mode box = %q, does not read back as the typed \"! bash …\"", in)
+	}
+	if l := Cut(Plain(typed)); !l.Dialog.Empty() {
+		t.Fatalf("shell-mode box read as a dialog: %+v", l.Dialog)
+	}
+}
+
+// A conversation line starting "!" is not taken for the box unless the
+// box's rules frame it.
+func TestShellMarkerNeedsRules(t *testing.T) {
+	c := "  ! warning from a tool\n! not a box\n" + box("❯ hello")
+	if in, _ := Input(c); in != "hello" {
+		t.Fatalf("Input = %q, want the real box's \"hello\"", in)
+	}
+}

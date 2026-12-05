@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/justinstimatze/gantline/journal"
+	"github.com/justinstimatze/gantline/screen"
 	"github.com/justinstimatze/gantline/tmux"
 )
 
@@ -296,5 +297,25 @@ func TestScrolledBox(t *testing.T) {
 	}
 	if c := screenOf(s, pane); !strings.Contains(c, "↑") || !strings.Contains(c, "persondraft") {
 		t.Fatalf("a person's draft was changed:\n%s", c)
+	}
+}
+
+func TestOwnText(t *testing.T) {
+	cmd := "! bash /a/very/long/scratchpad/path/install-fix.sh"
+	cases := []struct {
+		name, in, text string
+		want           bool
+	}{
+		{"whole command", "!bash /a/very/long/scratchpad/path/install-fix.sh", cmd, true},
+		{"shell mode left after C-u", screen.ShellEmpty, cmd, true},
+		{"shell mode, not our command", screen.ShellEmpty, "/compact", false},
+		{"cut-off delivery", "!bash /a/very/lo", cmd, true},
+		{"short draft that happens to match", "!bash", cmd, false},
+		{"a person's draft", "fix the login page", cmd, false},
+	}
+	for _, c := range cases {
+		if got := ownText("", c.in, c.text); got != c.want {
+			t.Errorf("%s: ownText(%q) = %v, want %v", c.name, c.in, got, c.want)
+		}
 	}
 }

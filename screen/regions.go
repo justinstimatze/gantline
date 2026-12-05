@@ -56,7 +56,7 @@ var ghost = regexp.MustCompile(`\x1b\[2m[^\x1b]*(?:\x1b\[(?:0|22)?m)?`)
 func Plain(capture string) string {
 	lines := strings.Split(capture, "\n")
 	for i, l := range lines {
-		if strings.HasPrefix(strings.TrimLeft(StripANSI(l), " "), promptMarker) && strings.Contains(l, "\x1b[2m") {
+		if _, _, ok := promptPrefix(strings.TrimLeft(StripANSI(l), " ")); ok && strings.Contains(l, "\x1b[2m") {
 			lines[i] = ghost.ReplaceAllString(l, "")
 		}
 	}
@@ -78,11 +78,11 @@ func Cut(capture string) Layout {
 	n := len(lines)
 	top := n // first line of the box's top rule, or of the dialog's rule
 
-	// The box: a ❯ line with a rule directly above it and a rule below, or,
+	// The box: a ❯ line (or a shell-mode "!" line) with a rule directly above it and a rule below, or,
 	// scrolled, any rows under a "↑ N more" rule.
 	for i := n - 1; i > 0; i-- {
 		scrolled := isScrollRule(lines[i-1], "↑") && !isRule(lines[i])
-		if !scrolled && (!strings.HasPrefix(lines[i], promptMarker) || !isRule(lines[i-1])) {
+		if _, _, prompt := promptPrefix(lines[i]); !scrolled && (!prompt || !isRule(lines[i-1])) {
 			continue
 		}
 		j := i + 1
