@@ -80,12 +80,6 @@ var ErrModelDefault = errors.New("queue: `/model <name>` also changes the defaul
 // person.
 var ErrUnchecked = errors.New("queue: gantline hasn't checked this command against a real session")
 
-// ErrBang refuses a `!` line queued to be submitted: it runs as the
-// person's own shell command, past the permission check that may have
-// refused the same action, and a long one that gantline can't confirm
-// would be typed again. --stage types it once and leaves Enter to a person.
-var ErrBang = errors.New("queue: a `!` line runs as a shell command the moment it is submitted; use `gantline q --stage '! <command>'`, which types it into the box once and leaves Enter to a person")
-
 // ErrNever refuses a command a session must not run on itself, with or
 // without --unchecked.
 var ErrNever = errors.New("queue: a session must not run this on itself")
@@ -118,13 +112,6 @@ var never = map[string]string{
 // /model (pickers), any /model (it rewrites the global default model),
 // /config with arguments (it writes user settings), and the never list.
 func Guard(cmd string, unchecked bool) error {
-	if strings.HasPrefix(strings.TrimSpace(cmd), "!") {
-		return ErrBang
-	}
-	return guardSlash(cmd, unchecked)
-}
-
-func guardSlash(cmd string, unchecked bool) error {
 	f := strings.Fields(cmd)
 	if len(f) == 0 || !strings.HasPrefix(f[0], "/") {
 		return nil
@@ -168,13 +155,13 @@ func AddUnchecked(key, cmd, then string, timeout time.Duration, idleAtEnq bool, 
 }
 
 // AddStaged queues text to type into the box at a turn end without
-// pressing Enter, for a person to read and submit. A `!` line is allowed
-// here; a slash command must pass Guard as for Add.
+// pressing Enter, for a person to read and submit. A slash command must
+// pass Guard as for Add.
 func AddStaged(key, cmd string, timeout time.Duration, idleAtEnq bool, now time.Time, unchecked bool) (Item, error) {
 	if strings.TrimSpace(cmd) == "" {
 		return Item{}, errors.New("queue: nothing to stage")
 	}
-	if err := guardSlash(cmd, unchecked); err != nil {
+	if err := Guard(cmd, unchecked); err != nil {
 		return Item{}, err
 	}
 	return add(key, Item{Cmd: cmd, Stage: true}, timeout, idleAtEnq, now)

@@ -689,23 +689,20 @@ func TestRunLeavesNoUnsentText(t *testing.T) {
 	}
 }
 
-// A `!` line runs as a shell command the moment it is submitted: q refuses
-// to submit one, --stage accepts it, and a staged slash command still has
-// to pass the slash-command checks.
-func TestBangLineOnlyStaged(t *testing.T) {
+// A `!` line is queued and submitted like any prompt: a session runs a
+// command it was refused on itself this way, unattended. --stage takes
+// one too, and a staged slash command still has to pass the checks.
+func TestBangLineQueuesToSubmit(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	for _, u := range []bool{false, true} {
-		for _, c := range []string{"! ls", "!ls", "  ! ./deploy.sh"} {
-			if !errors.Is(Guard(c, u), ErrBang) {
-				t.Errorf("Guard(%q, %v) = %v, want ErrBang", c, u, Guard(c, u))
-			}
+	for _, c := range []string{"! ls", "!ls", "  ! ./deploy.sh"} {
+		if err := Guard(c, false); err != nil {
+			t.Errorf("Guard(%q) refused: %v", c, err)
 		}
 	}
-	if _, err := Add("k", "! ls", "", time.Minute, false, time.Now()); !errors.Is(err, ErrBang) {
-		t.Errorf("Add queued a bang line to submit: %v", err)
+	if it, err := Add("k", "! ls", "", time.Minute, false, time.Now()); err != nil || it.Stage {
+		t.Errorf("Add(! ls) = %+v, %v", it, err)
 	}
-	it, err := AddStaged("k", "! ls", time.Minute, false, time.Now(), false)
-	if err != nil || !it.Stage {
+	if it, err := AddStaged("k", "! ls", time.Minute, false, time.Now(), false); err != nil || !it.Stage {
 		t.Errorf("AddStaged(! ls) = %+v, %v", it, err)
 	}
 	if _, err := AddStaged("k", "/resume", time.Minute, false, time.Now(), false); !errors.Is(err, ErrUnchecked) {
@@ -713,6 +710,20 @@ func TestBangLineOnlyStaged(t *testing.T) {
 	}
 	if Kind("! ls") != "shell" {
 		t.Errorf("Kind(! ls) = %s, want shell", Kind("! ls"))
+	}
+}
+
+// A queued `!` line in a shell-mode box is typed once and submitted once.
+func TestRunBangLineSubmittedOnce(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s, pane := fakePane(t, "FAKE_SHELL=1")
+	Add("k", "! echo ran-it", "", 5*time.Second, true, time.Now())
+	if err := Run(s, pane, "k", fastRun); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if c := screenOf(s); strings.Count(c, "SUBMITTED: ! echo ran-it") != 1 {
+		t.Fatalf("want one submit:\n%s", c)
 	}
 }
 

@@ -31,7 +31,7 @@ func queueCmd(s tmux.Server, args []string) {
 	run := fs.Bool("run", false, "internal: run the pane's queue")
 	show := fs.String("show", "", "print the full output of queued item ID (e.g. q1) from the transcript")
 	showScreen := fs.Bool("screen", false, "with --show: print what the pane showed above the box when the command finished, not the transcript copy")
-	stage := fs.Bool("stage", false, "type the text into the box once the turn ends and never press Enter: a person reads it and submits it. The way to queue a `!` line")
+	stage := fs.Bool("stage", false, "type the text into the box once the turn ends and never press Enter: a person reads it and submits it")
 	unchecked := fs.Bool("unchecked", false, "queue a slash command gantline hasn't checked; if it opens a dialog, the session waits for a person")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: gantline q [--pane P] [--then TEXT] [--timeout D] [--unchecked] <text> | gantline q [--pane P] [--timeout D] --stage <text> | gantline q [--pane P] --show <id> [--screen]")

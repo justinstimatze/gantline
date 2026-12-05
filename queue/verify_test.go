@@ -125,3 +125,24 @@ func TestCompactArgs(t *testing.T) {
 		t.Fatal("found a /compact older than t")
 	}
 }
+
+// A `!` command shows in the transcript as a user entry that starts with
+// <bash-input>; one stamped before the typing, or the tag quoted in a
+// reply, doesn't count.
+func TestBashInputSince(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	at := time.Date(2026, 12, 5, 4, 30, 44, 0, time.UTC)
+	lines := `{"type":"user","timestamp":"2026-12-05T04:30:40Z","message":{"content":"<bash-input> old</bash-input>"}}
+{"type":"assistant","timestamp":"2026-12-05T04:30:50Z","message":{"content":"I saw <bash-input> in the log"}}
+`
+	os.WriteFile(p, []byte(lines), 0o600)
+	if BashInputSince(p, at) {
+		t.Fatal("counted an earlier run or a quoted tag")
+	}
+	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString(`{"type":"user","timestamp":"2026-12-05T04:30:45Z","message":{"content":"<bash-input> ./build.sh</bash-input>"}}` + "\n")
+	f.Close()
+	if !BashInputSince(p, at) {
+		t.Fatal("missed the run after the typing")
+	}
+}

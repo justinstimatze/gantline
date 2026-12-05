@@ -34,7 +34,8 @@ A session can't run `/compact`, `/clear`, `/context` or `/mcp` on itself, and it
 | Compact itself and carry on unprompted | `gantline q --then 'carry on' '/compact keep: the plan'` |
 | Clear its context | `gantline q /clear` |
 | Reconnect an MCP server | `gantline q '/mcp reconnect <server>'` |
-| Put a `!` shell line in its input box for you to submit | `gantline q --stage '! ./deploy.sh'` |
+| Run a shell command in its own session | `gantline q '! ./build.sh'` |
+| Leave a `!` line in its input box for you to submit | `gantline q --stage '! ./deploy.sh'` |
 | Restart in place: same conversation and model, settings and MCP servers reloaded | `gantline restart` |
 | Switch model for this session only | `gantline model sonnet` |
 | List the tmux panes running Claude Code | `gantline panes` |
@@ -107,9 +108,9 @@ Run these steps inside the container or VM the warning above describes, as the u
    - On `unconfirmed`, check `gantline status` and `gantline screen --region last` before you retry: the
      command may have run. On `expired` (the pane was never idle in time) or `rejected`, fix the cause before
      you queue it again. On `failed`, tell the user.
-   - To put a `!` shell line in front of the user, run `gantline q --stage '! <command>'` as your last tool
-     call. It is typed into your input box after your turn ends and never submitted: the user reads it and
-     presses Enter. Its outcome is `staged`. A plain `gantline q '! …'` is refused.
+   - `gantline q '! <command>'` runs a shell command in your own session after your turn ends, as if the
+     user typed it. To leave one for the user to read and submit instead, add `--stage`: it is typed into
+     your input box and never submitted, and its outcome is `staged`.
    - To restart yourself, run `gantline restart`; to switch your own model, run `gantline model <name>`.
      Make it your last tool call too. The restart ends your background tasks, watches and `/loop`, and a
      follow-up message asks you to re-arm them, so note what was running before you restart.

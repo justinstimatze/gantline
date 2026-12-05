@@ -138,6 +138,17 @@ func Verify(key, cmd string, typed time.Time, opt VerifyOptions) Outcome {
 				return Outcome{Unconfirmed, "no command output in the transcript"}
 			}
 		}
+	case "shell":
+		// A `!` line fires no UserPromptSubmit; Claude Code records it in
+		// the transcript as a <bash-input> entry.
+		for deadline := time.Now().Add(opt.Command); ; time.Sleep(opt.Poll) {
+			if BashInputSince(transcript(key), typed) {
+				return Outcome{Done, "ran in the session's shell"}
+			}
+			if time.Now().After(deadline) {
+				return Outcome{Unconfirmed, "no <bash-input> in the transcript"}
+			}
+		}
 	case "prompt":
 		if _, ok := wait(opt.Start, func(e journal.Event) bool { return e.Ev == "UserPromptSubmit" }); ok {
 			return Outcome{Done, "turn started"}
@@ -285,6 +296,47 @@ func LocalOutputs(path string, t time.Time) []string {
 		}
 	}
 	return out
+}
+
+// BashInputSince reports whether the transcript at path records a `!`
+// command (a "user" entry holding <bash-input>) stamped after t. Only the
+// last 4 MB of the file is read.
+func BashInputSince(path string, t time.Time) bool {
+	if path == "" {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.Size() > tailBytes {
+		f.Seek(-tailBytes, io.SeekEnd)
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 256<<10), 16<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		// The tag name alone: a JSON writer may escape "<" as \u003c.
+		if !strings.Contains(string(line), "bash-input") {
+			continue
+		}
+		var e struct {
+			Type      string    `json:"type"`
+			Timestamp time.Time `json:"timestamp"`
+			Message   struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Type != "user" || !e.Timestamp.After(t) {
+			continue
+		}
+		var c string
+		if json.Unmarshal(e.Message.Content, &c) == nil && strings.HasPrefix(strings.TrimSpace(c), "<bash-input>") {
+			return true
+		}
+	}
+	return false
 }
 
 // QueuedSince reports whether Claude Code queued input after t: a
