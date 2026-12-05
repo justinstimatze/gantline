@@ -2,6 +2,7 @@
 //
 //	gantline say <pane|self> <message>   submit message and confirm it went in
 //	gantline q [--pane P] [--then T] <text>   type text into P (default: this pane) after the turn ends, then check it
+//	gantline q [--pane P] --stage <text>      type text into P's box after the turn ends; Enter is left to a person
 //	gantline status [--pane P] [--json|--raw]   what a pane is doing: hooks plus screen
 //	gantline screen [--pane P] [--region R] ...  print what a pane shows (self-read)
 //	gantline panes                       list panes running claude

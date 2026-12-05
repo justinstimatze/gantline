@@ -5,6 +5,9 @@
 - On `unconfirmed`, check `gantline status` and `gantline screen --region last` before you retry: the
   command may have run. On `expired` (the pane was never idle in time) or `rejected`, fix the cause before
   you queue it again. On `failed`, tell the user.
+- To put a `!` shell line in front of the user, run `gantline q --stage '! <command>'` as your last tool
+  call. It is typed into your input box after your turn ends and never submitted: the user reads it and
+  presses Enter. Its outcome is `staged`. A plain `gantline q '! …'` is refused.
 - To restart yourself, run `gantline restart`; to switch your own model, run `gantline model <name>`.
   Make it your last tool call too. The restart ends your background tasks, watches and `/loop`, and a
   follow-up message asks you to re-arm them, so note what was running before you restart.

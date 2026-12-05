@@ -4,6 +4,10 @@
 #   FAKE_SWALLOW=N  ignore the first N Enter presses (paste-swallowed Enter)
 #   FAKE_HEADSUP=1  show a "Heads up" notice that eats keys until "0"
 #   FAKE_DRAFT=txt  start with txt already in the box
+#   FAKE_SHELL=1    a box starting with "!" draws as shell mode: "!" plus
+#                   U+00A0 in place of the prompt marker, the "!" not shown
+#   FAKE_UPPER=1    draw the box's text in capitals, so what was typed
+#                   can't be read back as typed
 #   FAKE_LOG=txt    show txt as conversation output above the box
 #   FAKE_COLLAPSE=N collapse the first N inputs that reach 20 chars into
 #                   "[Pasted text #k]", as Claude Code does with a burst
@@ -93,7 +97,13 @@ wrap=36
 boxlines() {
 	top=$rule box=()
 	if [ "$rows" -le 0 ] || [ ${#buf} -le $wrap ]; then
-		box=("❯ $buf")
+		local shown=$buf
+		[ "${FAKE_UPPER:-0}" = 1 ] && shown=${buf^^}
+		if [ "${FAKE_SHELL:-0}" = 1 ] && [ "${buf:0:1}" = "!" ]; then
+			box=("! ${shown:1}")
+		else
+			box=("❯ $shown")
+		fi
 		return
 	fi
 	local i n start=0

@@ -141,6 +141,17 @@ func (r *runner) attempt(it Item) (state, detail string, enters int) {
 		state, detail := r.relaunchSession(it, deadline)
 		return state, detail, 0
 	}
+	if it.Stage {
+		if _, err := r.deliver(it.Cmd, deadline, true); err != nil {
+			if errors.Is(err, errExpired) {
+				r.keepBottom(it.ID)
+				return Expired, err.Error(), 0
+			}
+			return Failed, err.Error(), 0
+		}
+		SetTyped(r.key, it.ID, time.Now())
+		return Staged, "in the input box; Enter is left to a person", 0
+	}
 	typed := time.Now()
 	n, err := r.typeWhenIdle(it.Cmd, deadline)
 	if err == nil {
@@ -150,6 +161,9 @@ func (r *runner) attempt(it Item) (state, detail string, enters int) {
 		if errors.Is(err, errExpired) {
 			r.keepBottom(it.ID)
 			return Expired, err.Error(), n
+		}
+		if errors.Is(err, errLeftInBox) {
+			return Unconfirmed, err.Error(), n
 		}
 		if errors.Is(err, errQueuedByClaude) {
 			// A queued /compact runs when the turn ends: watch for it until
@@ -213,6 +227,12 @@ const errOrphaned = "its runner stopped partway through; not typed again, as the
 
 var errExpired = errors.New("pane not idle before the timeout")
 
+// errLeftInBox: after the runner typed, the box holds text it can't read
+// back as its own. That is most likely its own keys in a form the screen
+// parser misreads, so waiting for "the person's draft" to go would wait
+// for nobody; it stops, and neither types again nor clears the box.
+var errLeftInBox = errors.New("after typing, the box holds text gantline can't read back as its own; not typing again or clearing it: check the box")
+
 // errQueuedByClaude: keys that never showed in the box may be waiting in
 // Claude Code's input queue, so the runner doesn't type them again.
 var errQueuedByClaude = errors.New("the keys never showed in the box, and the session was busy or queued input; not typing again, as it may run later")
@@ -265,6 +285,12 @@ const maxDrops = 5
 // cleared. Whatever goes wrong, it never leaves its own unsent text in the
 // box, where the next thing anyone types would join it.
 func (r *runner) typeWhenIdle(text string, deadline time.Time) (n int, err error) {
+	return r.deliver(text, deadline, false)
+}
+
+// deliver is typeWhenIdle, or with stage set, say.Stage in its place: the
+// text is typed once and Enter is never pressed, by it or by submitLate.
+func (r *runner) deliver(text string, deadline time.Time, stage bool) (n int, err error) {
 	defer func() {
 		if err != nil && say.ClearOwn(r.s, r.pane, text) {
 			r.o.Log("cleared its own unsent text from the box")
@@ -279,13 +305,23 @@ func (r *runner) typeWhenIdle(text string, deadline time.Time) (n int, err error
 		opt.Tail = &r.tail
 	}
 	drops := 0
-	waiting := "" // what the runner last said it waits on
+	waiting := ""  // what the runner last said it waits on
+	typed := false // keys went in on an earlier pass
 	for {
 		if err := r.waitIdle(deadline); err != nil {
 			return 0, err
 		}
 		begin := time.Now()
-		n, err := say.Submit(r.s, r.pane, text, opt)
+		var n int
+		var err error
+		if stage {
+			err = say.Stage(r.s, r.pane, text, opt)
+		} else {
+			n, err = say.Submit(r.s, r.pane, text, opt)
+		}
+		if errors.Is(err, say.ErrEcho) || errors.Is(err, say.ErrBusyTyped) {
+			typed = true
+		}
 		switch {
 		case err == nil:
 			// One line per delivery, so `gantline audit` can check each
@@ -293,6 +329,10 @@ func (r *runner) typeWhenIdle(text string, deadline time.Time) (n int, err error
 			audit.Write(audit.Rec{Kind: "keys", Pane: r.pane, Bytes: len(text), Enters: n, Took: time.Since(begin),
 				Extra: map[string]any{"key": r.key, "id": r.cur, "cmd_kind": Kind(text), "start_ns": begin.UnixNano()}})
 			return n, nil
+		case stage && errors.Is(err, say.ErrDropped) && r.maybeQueued(begin):
+			// Keys in Claude Code's input queue would be submitted, which
+			// is exactly what staging must not do: report, never wait.
+			return 0, fmt.Errorf("%w (%v)", errQueuedByClaude, err)
 		case errors.Is(err, say.ErrDropped) && r.maybeQueued(begin):
 			// The keys may run later from Claude Code's queue, or land in
 			// the box once the turn ends and sit there unsent. Only the
@@ -309,6 +349,8 @@ func (r *runner) typeWhenIdle(text string, deadline time.Time) (n int, err error
 			// Its own keys from an attempt that couldn't submit, not a
 			// person's draft: cleared, so the next pass types them again.
 			r.o.Log("cleared its own unsubmitted text from the box")
+		case errors.Is(err, say.ErrDraft) && typed:
+			return n, errLeftInBox
 		case errors.Is(err, say.ErrBusy), errors.Is(err, say.ErrDraft), errors.Is(err, say.ErrDialog),
 			errors.Is(err, say.ErrNoInputBox), errors.Is(err, journal.ErrLocked):
 			if time.Now().After(deadline) {

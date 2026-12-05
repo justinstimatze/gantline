@@ -29,6 +29,7 @@ const (
 	Failed      = "failed"      // gantline couldn't type it
 	Unconfirmed = "unconfirmed" // typed and submitted; nothing confirmed what it did
 	Expired     = "expired"     // the pane never became idle before the timeout
+	Staged      = "staged"      // typed into the box (q --stage); Enter is left to a person
 )
 
 // Final reports whether state is terminal.
@@ -40,6 +41,7 @@ type Item struct {
 	Cmd       string `json:"cmd"`
 	Then      string `json:"then,omitempty"`
 	Model     string `json:"model,omitempty"`       // set: relaunch the session with this model instead of typing Cmd
+	Stage     bool   `json:"stage,omitempty"`       // type Cmd into the box and never press Enter (q --stage)
 	Enq       int64  `json:"enq"`                   // unix ns
 	Timeout   int64  `json:"timeout_ns"`            // how long to wait for idle, from Enq
 	IdleAtEnq bool   `json:"idle_at_enq,omitempty"` // the pane was idle when queued: no turn end to wait for
@@ -78,6 +80,12 @@ var ErrModelDefault = errors.New("queue: `/model <name>` also changes the defaul
 // person.
 var ErrUnchecked = errors.New("queue: gantline hasn't checked this command against a real session")
 
+// ErrBang refuses a `!` line queued to be submitted: it runs as the
+// person's own shell command, past the permission check that may have
+// refused the same action, and a long one that gantline can't confirm
+// would be typed again. --stage types it once and leaves Enter to a person.
+var ErrBang = errors.New("queue: a `!` line runs as a shell command the moment it is submitted; use `gantline q --stage '! <command>'`, which types it into the box once and leaves Enter to a person")
+
 // ErrNever refuses a command a session must not run on itself, with or
 // without --unchecked.
 var ErrNever = errors.New("queue: a session must not run this on itself")
@@ -110,6 +118,13 @@ var never = map[string]string{
 // /model (pickers), any /model (it rewrites the global default model),
 // /config with arguments (it writes user settings), and the never list.
 func Guard(cmd string, unchecked bool) error {
+	if strings.HasPrefix(strings.TrimSpace(cmd), "!") {
+		return ErrBang
+	}
+	return guardSlash(cmd, unchecked)
+}
+
+func guardSlash(cmd string, unchecked bool) error {
 	f := strings.Fields(cmd)
 	if len(f) == 0 || !strings.HasPrefix(f[0], "/") {
 		return nil
@@ -150,6 +165,19 @@ func AddUnchecked(key, cmd, then string, timeout time.Duration, idleAtEnq bool, 
 		return Item{}, err
 	}
 	return add(key, Item{Cmd: cmd, Then: then}, timeout, idleAtEnq, now)
+}
+
+// AddStaged queues text to type into the box at a turn end without
+// pressing Enter, for a person to read and submit. A `!` line is allowed
+// here; a slash command must pass Guard as for Add.
+func AddStaged(key, cmd string, timeout time.Duration, idleAtEnq bool, now time.Time, unchecked bool) (Item, error) {
+	if strings.TrimSpace(cmd) == "" {
+		return Item{}, errors.New("queue: nothing to stage")
+	}
+	if err := guardSlash(cmd, unchecked); err != nil {
+		return Item{}, err
+	}
+	return add(key, Item{Cmd: cmd, Stage: true}, timeout, idleAtEnq, now)
 }
 
 // AddModel queues a relaunch of the pane's session with model: at a turn
@@ -330,6 +358,8 @@ func Kind(cmd string) string {
 	switch {
 	case len(f) == 0:
 		return "empty"
+	case strings.HasPrefix(f[0], "!"):
+		return "shell"
 	case f[0] == "/compact":
 		return "compact"
 	case f[0] == "/model" && len(f) > 1:

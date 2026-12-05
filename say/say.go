@@ -37,6 +37,9 @@ var (
 	ErrDialog = errors.New("say: a dialog is on screen; not typing into it")
 	// ErrBusy means Options.IdleOnly was set and the pane is mid-turn.
 	ErrBusy = errors.New("say: pane is busy")
+	// ErrBusyTyped is ErrBusy after the text was typed: a turn started
+	// before Enter, and the typed text was cleared again.
+	ErrBusyTyped = fmt.Errorf("%w: a turn started while typing", ErrBusy)
 )
 
 // Options tunes Submit. Zero fields take the defaults.
@@ -113,22 +116,8 @@ func Submit(s tmux.Server, pane, text string, opt Options) (int, error) {
 		}
 		defer release()
 	}
-	capture, err := s.Capture(pane)
-	if err != nil {
+	if err := ready(s, pane, opt); err != nil {
 		return 0, err
-	}
-	if id := screen.Dialog(screen.Cut(capture)); id != "" {
-		return 0, fmt.Errorf("%w (%s)", ErrDialog, id)
-	}
-	if opt.IdleOnly && screen.Busy(capture) {
-		return 0, ErrBusy
-	}
-	draft, found := screen.Input(capture)
-	if !found {
-		return 0, ErrNoInputBox
-	}
-	if draft != "" {
-		return 0, ErrDraft
 	}
 
 	if opt.PasteOver > 0 && len(text) >= opt.PasteOver && !strings.HasPrefix(text, "/") {
@@ -180,6 +169,65 @@ func Submit(s tmux.Server, pane, text string, opt Options) (int, error) {
 	return pressEnter(s, pane, text, opt)
 }
 
+// ready refuses to type when a dialog is on screen, the pane is busy (with
+// opt.IdleOnly), there is no input box, or the box already holds text.
+func ready(s tmux.Server, pane string, opt Options) error {
+	capture, err := s.Capture(pane)
+	if err != nil {
+		return err
+	}
+	if id := screen.Dialog(screen.Cut(capture)); id != "" {
+		return fmt.Errorf("%w (%s)", ErrDialog, id)
+	}
+	if opt.IdleOnly && screen.Busy(capture) {
+		return ErrBusy
+	}
+	draft, found := screen.Input(capture)
+	if !found {
+		return ErrNoInputBox
+	}
+	if draft != "" {
+		return ErrDraft
+	}
+	return nil
+}
+
+// Stage types text into pane's input box once and never presses Enter: a
+// person reads the line and submits it, or edits or clears it. It refuses
+// what Submit refuses before typing. It never types twice: if the box
+// doesn't show the text afterwards, it clears what it typed (when the box
+// shows its own text, or the start of it) and returns ErrEcho, or
+// ErrDropped when the box stayed empty.
+func Stage(s tmux.Server, pane, text string, opt Options) error {
+	opt = opt.withDefaults()
+	if strings.ContainsAny(text, "\r\n") {
+		return ErrMultiline
+	}
+	if opt.Lock != "" {
+		release, err := journal.LockWrites(opt.Lock, opt.LockWait)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	if err := ready(s, pane, opt); err != nil {
+		return err
+	}
+	if err := s.Type(pane, text, opt.Type); err != nil {
+		return err
+	}
+	got, ok := waitInput(s, pane, echoOpt(opt, text), func(in string) bool { return screen.SameText(in, text) })
+	if ok {
+		return nil
+	}
+	if screen.Pasted(got) {
+		clearBox(s, pane) // the placeholder holds only what was just typed
+	} else if got != "" {
+		ClearOwn(s, pane, text)
+	}
+	return fmt.Errorf("%w: box shows %q", echoErr(got), clip(got))
+}
+
 // stillIdle re-checks, with the text in the box and before Enter, that no
 // turn started while it was typed: a background task's notification can
 // start one at any moment, and Enter during a turn queues the text, where a
@@ -195,7 +243,7 @@ func stillIdle(s tmux.Server, pane string, opt Options) error {
 	}
 	if screen.Busy(c) {
 		clearBox(s, pane)
-		return fmt.Errorf("%w: a turn started while typing", ErrBusy)
+		return ErrBusyTyped
 	}
 	return nil
 }

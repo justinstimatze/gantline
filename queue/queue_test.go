@@ -688,3 +688,79 @@ func TestRunLeavesNoUnsentText(t *testing.T) {
 		t.Fatalf("box still holds %q after %s: %s\n%s", in, items[0].State, items[0].Detail, screenOf(s))
 	}
 }
+
+// A `!` line runs as a shell command the moment it is submitted: q refuses
+// to submit one, --stage accepts it, and a staged slash command still has
+// to pass the slash-command checks.
+func TestBangLineOnlyStaged(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, u := range []bool{false, true} {
+		for _, c := range []string{"! ls", "!ls", "  ! ./deploy.sh"} {
+			if !errors.Is(Guard(c, u), ErrBang) {
+				t.Errorf("Guard(%q, %v) = %v, want ErrBang", c, u, Guard(c, u))
+			}
+		}
+	}
+	if _, err := Add("k", "! ls", "", time.Minute, false, time.Now()); !errors.Is(err, ErrBang) {
+		t.Errorf("Add queued a bang line to submit: %v", err)
+	}
+	it, err := AddStaged("k", "! ls", time.Minute, false, time.Now(), false)
+	if err != nil || !it.Stage {
+		t.Errorf("AddStaged(! ls) = %+v, %v", it, err)
+	}
+	if _, err := AddStaged("k", "/resume", time.Minute, false, time.Now(), false); !errors.Is(err, ErrUnchecked) {
+		t.Errorf("AddStaged let an unchecked slash command through: %v", err)
+	}
+	if Kind("! ls") != "shell" {
+		t.Errorf("Kind(! ls) = %s, want shell", Kind("! ls"))
+	}
+}
+
+// A staged line is typed into the box once and left there: no Enter, so
+// the command waits for a person, and the item ends staged.
+func TestRunStagedLineIsTypedNeverSubmitted(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s, pane := fakePane(t, "FAKE_SHELL=1")
+	if _, err := AddStaged("k", "! echo staged-here", 5*time.Second, true, time.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(s, pane, "k", fastRun); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := Items("k")
+	if items[0].State != Staged {
+		t.Fatalf("item = %+v", items[0])
+	}
+	time.Sleep(300 * time.Millisecond)
+	c := screenOf(s)
+	if strings.Contains(c, "SUBMITTED") || strings.Count(c, "echo staged-here") != 1 {
+		t.Fatalf("staged line was submitted or typed twice:\n%s", c)
+	}
+	if in, _ := screen.Input(c); !screen.SameText(in, "! echo staged-here") {
+		t.Fatalf("box reads %q", in)
+	}
+}
+
+// Keys that reached the box late, in a form the screen can't read back as
+// what was typed, are most likely the runner's own: it stops at once as
+// unconfirmed, leaving the box alone, instead of waiting out the timeout
+// for a person's draft that isn't there.
+func TestRunStopsOnUnreadableOwnLeftover(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	// Held past the echo check (2s), so the first pass sees an empty box
+	// and the retry (3s later) finds the late keys as a "draft".
+	s, pane := fakePane(t, "FAKE_LATE_SECS=4", "FAKE_UPPER=1")
+	Add("k", "hello there friend", "", 2*time.Minute, true, time.Now())
+	start := time.Now()
+	Run(s, pane, "k", fastRun)
+	items, _ := Items("k")
+	if items[0].State != Unconfirmed || !strings.Contains(items[0].Detail, "can't read back") {
+		t.Fatalf("item = %+v", items[0])
+	}
+	if took := time.Since(start); took > time.Minute {
+		t.Fatalf("took %s: waited for the timeout", took)
+	}
+	if c := screenOf(s); !strings.Contains(c, "HELLO THERE FRIEND") || strings.Contains(c, "SUBMITTED") {
+		t.Fatalf("box touched or submitted:\n%s", c)
+	}
+}

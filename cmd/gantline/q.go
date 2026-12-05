@@ -31,9 +31,10 @@ func queueCmd(s tmux.Server, args []string) {
 	run := fs.Bool("run", false, "internal: run the pane's queue")
 	show := fs.String("show", "", "print the full output of queued item ID (e.g. q1) from the transcript")
 	showScreen := fs.Bool("screen", false, "with --show: print what the pane showed above the box when the command finished, not the transcript copy")
+	stage := fs.Bool("stage", false, "type the text into the box once the turn ends and never press Enter: a person reads it and submits it. The way to queue a `!` line")
 	unchecked := fs.Bool("unchecked", false, "queue a slash command gantline hasn't checked; if it opens a dialog, the session waits for a person")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: gantline q [--pane P] [--then TEXT] [--timeout D] [--unchecked] <text> | gantline q [--pane P] --show <id> [--screen]")
+		fmt.Fprintln(os.Stderr, "usage: gantline q [--pane P] [--then TEXT] [--timeout D] [--unchecked] <text> | gantline q [--pane P] [--timeout D] --stage <text> | gantline q [--pane P] --show <id> [--screen]")
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
@@ -80,11 +81,20 @@ func queueCmd(s tmux.Server, args []string) {
 		fs.Usage()
 		os.Exit(2)
 	}
-	if err := queue.Guard(text, *unchecked); err != nil {
-		fmt.Fprintln(os.Stderr, "gantline q:", err)
+	if *stage && *then != "" {
+		fmt.Fprintln(os.Stderr, "gantline q: --then needs a confirmed outcome, and a staged line waits for a person's Enter; drop --then")
 		os.Exit(2)
 	}
-	it, err := queue.AddUnchecked(key, text, *then, *timeout, idleNow(s, id, key), time.Now(), *unchecked)
+	var it queue.Item
+	if *stage {
+		it, err = queue.AddStaged(key, text, *timeout, idleNow(s, id, key), time.Now(), *unchecked)
+	} else {
+		if err := queue.Guard(text, *unchecked); err != nil {
+			fmt.Fprintln(os.Stderr, "gantline q:", err)
+			os.Exit(2)
+		}
+		it, err = queue.AddUnchecked(key, text, *then, *timeout, idleNow(s, id, key), time.Now(), *unchecked)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gantline q:", err)
 		os.Exit(1)
@@ -92,6 +102,11 @@ func queueCmd(s tmux.Server, args []string) {
 	if err := startRunner(id, key, it, logf); err != nil {
 		fmt.Fprintln(os.Stderr, "gantline:", err)
 		os.Exit(1)
+	}
+	if *stage {
+		fmt.Printf("gantline q: %s queued for %s; typed into the box once the turn ends, never submitted: a person presses Enter. Outcome: `gantline status` or %s\n",
+			it.ID, id, tildePath(logf.Name()))
+		return
 	}
 	fmt.Printf("gantline q: %s queued for %s; typed once the turn ends and checked. Outcome: `gantline status` or %s\n",
 		it.ID, id, tildePath(logf.Name()))
@@ -209,7 +224,7 @@ func idleNow(s tmux.Server, id, key string) bool {
 // part of the command.
 func flagAfterText(args []string) string {
 	for _, a := range args {
-		for _, f := range []string{"--then", "-then", "--pane", "-pane", "--timeout", "-timeout", "--show", "-show", "--screen", "-screen"} {
+		for _, f := range []string{"--then", "-then", "--pane", "-pane", "--timeout", "-timeout", "--show", "-show", "--screen", "-screen", "--stage", "-stage", "--unchecked", "-unchecked"} {
 			if a == f || strings.HasPrefix(a, f+"=") {
 				return f
 			}
