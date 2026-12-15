@@ -270,6 +270,17 @@ func trunc(s string, n int) string {
 	return s
 }
 
+// checkedLocally reports whether dir, one version's corpus directory, marks
+// that version checked. A failed e2e run saves its screen under e2e/, so a
+// directory holding only that means the check was tried and failed.
+func checkedLocally(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	return len(entries) != 1 || entries[0].Name() != "e2e"
+}
+
 // drift says when the running Claude Code is neither a version gantline
 // shipped checked against nor one with local captures: its screens were
 // never checked against the fingerprints, so recognised dialogs and the
@@ -279,13 +290,13 @@ func drift(version string) string {
 		return ""
 	}
 	dir := filepath.Join(audit.StateDir(), "corpus")
-	if _, err := os.Stat(filepath.Join(dir, version)); err == nil {
+	if checkedLocally(filepath.Join(dir, version)) {
 		return ""
 	}
 	have := slices.Clone(screen.CheckedVersions)
 	local, _ := filepath.Glob(filepath.Join(dir, "*"))
 	for _, h := range local {
-		if b := filepath.Base(h); !slices.Contains(have, b) {
+		if b := filepath.Base(h); checkedLocally(h) && !slices.Contains(have, b) {
 			have = append(have, b)
 		}
 	}

@@ -71,7 +71,7 @@ You need:
 
 - Linux or macOS, and tmux 3.0 or later. gantline drives panes with `tmux send-keys`. The real-session tests ran on Linux and on a GitHub macOS runner ([results](docs/e2e-results.md)). On macOS, Claude Code draws an input box taller than the pane at full height, so the top scrolls off and redraws can leave stray rows. gantline reads the end of the box there. If only the end matches what it typed, it checks the instructions Claude Code recorded in the transcript after the compaction and reports `failed` when they differ. Any other slash command that tall waits, logging why, until it expires.
 - Go 1.26 or later (`go version`), with `$(go env GOPATH)/bin` on your `PATH`. An older Go 1.21+ downloads 1.26 by itself when `GOTOOLCHAIN` is left at its default.
-- Claude Code 2.1.332 (`claude --version`), the only version gantline has been tested on. gantline reads screen strings from it. Others may work, but a new version can move the strings gantline acts on, and `gantline status` warns when the running version hasn't been checked. [`docs/claude-code-behavior.md`](docs/claude-code-behavior.md) lists the behavior gantline relies on.
+- Claude Code 2.1.332 or 2.1.347 (`claude --version`), the versions gantline has been tested on. gantline reads screen strings from it. Others may work, but a new version can move the strings gantline acts on, and `gantline status` warns when the running version hasn't been checked. [`docs/claude-code-behavior.md`](docs/claude-code-behavior.md) lists the behavior gantline relies on.
 - `jq`, which `gantline install` uses to validate the settings it writes.
 
 ## Install gantline

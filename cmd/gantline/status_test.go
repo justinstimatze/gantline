@@ -79,4 +79,9 @@ func TestDrift(t *testing.T) {
 	if d := drift("2.2.0"); d != "" {
 		t.Errorf("drift on a version with local captures: %s", d)
 	}
+	// A failed e2e run leaves only its failure screens: still unchecked.
+	os.MkdirAll(filepath.Join(audit.StateDir(), "corpus", "2.3.0", "e2e"), 0o700)
+	if d := drift("2.3.0"); !strings.Contains(d, "2.3.0 hasn't been checked") || strings.Contains(d, "checked: 2.3.0") || strings.Contains(d, ", 2.3.0") {
+		t.Errorf("drift after a failed check = %q", d)
+	}
 }

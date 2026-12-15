@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,15 +65,31 @@ func Verify(key, cmd string, typed time.Time, opt VerifyOptions) Outcome {
 		}
 		return Outcome{}, false
 	}
+	// waitReset waits for the event that shows a /compact or /clear began.
+	// A mod can hold the command, save the session first and run the reset
+	// itself; the output then says so, and the reset may be minutes away.
+	waitReset := func(match func(journal.Event) bool) bool {
+		if _, ok := wait(opt.Start, match); ok {
+			return true
+		}
+		if !slices.ContainsFunc(outputs(), deferredReset) {
+			return false
+		}
+		_, ok := wait(opt.Finish, match)
+		return ok
+	}
 	f := strings.Fields(cmd)
 	switch Kind(cmd) {
 	case "compact":
 		// An automatic compaction is not the one this command asked for.
-		if _, ok := wait(opt.Start, func(e journal.Event) bool {
+		if !waitReset(func(e journal.Event) bool {
 			return (e.Ev == "PreCompact" && e.Trigger != "auto") || e.Ev == "StopFailure"
-		}); !ok {
+		}) {
 			if o, ok := rejection(); ok {
 				return o
+			}
+			if slices.ContainsFunc(outputs(), deferredReset) {
+				return Outcome{Unconfirmed, "put off until a save finished, and no compaction within " + opt.Finish.String()}
 			}
 			if out := outputs(); len(out) > 0 {
 				return Outcome{Rejected, out[len(out)-1]}
@@ -110,7 +127,7 @@ func Verify(key, cmd string, typed time.Time, opt VerifyOptions) Outcome {
 		}
 		return Outcome{Unconfirmed, "no PostModelSwitch for " + want}
 	case "clear":
-		if _, ok := wait(opt.Start, func(e journal.Event) bool { return e.Ev == "SessionStart" && e.Source == "clear" }); ok {
+		if waitReset(func(e journal.Event) bool { return e.Ev == "SessionStart" && e.Source == "clear" }) {
 			return Outcome{Done, "cleared"}
 		}
 		return Outcome{Unconfirmed, "no SessionStart(clear)"}
@@ -156,6 +173,13 @@ func Verify(key, cmd string, typed time.Time, opt VerifyOptions) Outcome {
 		return Outcome{Unconfirmed, "no UserPromptSubmit (are the hooks installed?)"}
 	}
 	return Outcome{Unconfirmed, ""}
+}
+
+// deferredReset reports whether a command's output says the reset was put
+// off, not refused. wanigan-save writes "Saving this session first; it
+// compacts itself when that is done." ("clears itself" for /clear).
+func deferredReset(out string) bool {
+	return strings.Contains(out, "compacts itself when that is done") || strings.Contains(out, "clears itself when that is done")
 }
 
 // transcript is the newest transcript path the journal has seen for key.

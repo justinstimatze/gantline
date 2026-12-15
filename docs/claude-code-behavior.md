@@ -2,7 +2,7 @@
 
 gantline relies on how Claude Code 2.1.332 behaves, and much of that behavior isn't documented. These are the observations its code depends on. Each came from a throwaway session driven by a probe hook or a real e2e run. The raw captures are kept on the machine that took them and are not in this repository; the tests that read them skip without them.
 
-`gantline status` warns on any Claude Code version other than 2.1.332. To check it, run the e2e tests and scenarios from the README on that version, and compare `claude --help` with the `flags` table in `relaunch/argv.go`. Together they exercise the facts below. If they pass, `mkdir -p ~/.local/state/gantline/corpus/<version>` marks the version checked on that machine.
+`gantline status` warns on any Claude Code version other than 2.1.332 and 2.1.347. To check it, run the e2e tests and scenarios from the README on that version, and compare `claude --help` with the `flags` table in `relaunch/argv.go`. Together they exercise the facts below. If they pass, `mkdir -p ~/.local/state/gantline/corpus/<version>` marks the version checked on that machine.
 
 ## Hooks
 
