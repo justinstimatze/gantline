@@ -551,6 +551,40 @@ func TestRunSettlesOrphanedItem(t *testing.T) {
 	}
 }
 
+// A runner that died after typing and before Enter left the item's text in
+// the box. The next runner presses Enter on it, and only on that: another
+// text in the box is left alone and the item stays unconfirmed.
+func TestRunSubmitsOrphanedTextLeftInBox(t *testing.T) {
+	for _, c := range []struct{ inBox, want string }{{"/context", "SUBMITTED: /context"}, {"my own draft", ""}} {
+		t.Run(c.inBox, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			os.MkdirAll(journal.PaneDir("k"), 0o700)
+			s, pane := fakePane(t)
+			Add("k", "/context", "carry on", 10*time.Second, true, time.Now())
+			items, _ := Items("k")
+			Set("k", items[0].ID, Running, "")
+			s.Run("send-keys", "-t", pane, "-l", c.inBox)
+			for deadline := time.Now().Add(5 * time.Second); !strings.Contains(screenOf(s), c.inBox); time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("text never reached the box:\n%s", screenOf(s))
+				}
+			}
+			Run(s, pane, "k", fastRun)
+			items, _ = Items("k")
+			got := screenOf(s)
+			if c.want != "" && !strings.Contains(got, c.want) {
+				t.Fatalf("Enter not pressed on the orphan's text: item = %+v\n%s", items[0], got)
+			}
+			if c.want == "" && (strings.Contains(got, "SUBMITTED") || items[0].State != Unconfirmed) {
+				t.Fatalf("someone else's draft was submitted, or item = %+v\n%s", items[0], got)
+			}
+			if strings.Contains(got, "carry on") && items[0].State != Done {
+				t.Fatalf("follow-up typed after a %s item", items[0].State)
+			}
+		})
+	}
+}
+
 // Keys that showed in the box only after the turn ended sit there unsent:
 // the runner presses Enter on them, since the box holds exactly its text.
 func TestRunSubmitsItsKeysThatReachTheBoxLate(t *testing.T) {
