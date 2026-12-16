@@ -116,6 +116,19 @@ func TestSubmitRetypesCollapsedPaste(t *testing.T) {
 	}
 }
 
+// Claude Code can collapse a burst that lands partway through typing, so
+// the box shows the text typed so far and then the placeholder.
+func TestSubmitRetypesCollapseAfterTypedText(t *testing.T) {
+	s, pane := fakePane(t, "FAKE_COLLAPSE=2", "FAKE_COLLAPSE_KEEP=1")
+	text := "/loop a follow-up long enough to collapse"
+	if _, err := Submit(s, pane, text, fast); err != nil {
+		t.Fatal(err)
+	}
+	if c := screenOf(s, pane); !strings.Contains(c, "SUBMITTED: "+text) {
+		t.Fatalf("not submitted intact:\n%s", c)
+	}
+}
+
 func TestSubmitGivesUpOnPersistentCollapse(t *testing.T) {
 	s, pane := fakePane(t, "FAKE_COLLAPSE=99")
 	if _, err := Submit(s, pane, "a message long enough to collapse", fast); !errors.Is(err, ErrEcho) {

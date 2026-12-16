@@ -146,6 +146,13 @@ func Pasted(input string) bool {
 	return strings.HasPrefix(input, "[Pasted text #")
 }
 
+// Collapsed reports whether input holds a collapsed-paste placeholder
+// anywhere: a burst that lands partway through typing keeps the text typed
+// before it, as in "/loop Work on…[Pasted text #2]".
+func Collapsed(input string) bool {
+	return strings.Contains(input, "[Pasted text #")
+}
+
 // SameText reports whether input (read back from the box) matches typed,
 // ignoring spaces: a space that falls on a line wrap is not drawn. When
 // the box scrolled (input holds Hidden), the rows it shows must be the

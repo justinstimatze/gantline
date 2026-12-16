@@ -145,9 +145,9 @@ func Submit(s tmux.Server, pane, text string, opt Options) (int, error) {
 			return 0, err
 		}
 		got, ok := waitInput(s, pane, echoOpt(opt, text), func(in string) bool {
-			return screen.SameText(in, text) || screen.Pasted(in)
+			return screen.SameText(in, text) || screen.Collapsed(in)
 		})
-		if ok && !screen.Pasted(got) {
+		if ok && !screen.Collapsed(got) {
 			break
 		}
 		if !ok && tailShown(s, pane, text, opt) {
@@ -220,7 +220,7 @@ func Stage(s tmux.Server, pane, text string, opt Options) error {
 	if ok {
 		return nil
 	}
-	if screen.Pasted(got) {
+	if screen.Collapsed(got) {
 		clearBox(s, pane) // the placeholder holds only what was just typed
 	} else if got != "" {
 		ClearOwn(s, pane, text)
