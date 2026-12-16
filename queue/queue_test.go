@@ -91,7 +91,7 @@ func TestGuardAndKind(t *testing.T) {
 				t.Errorf("Guard(%q, %v) let a picker through", c, u)
 			}
 		}
-		for _, c := range []string{"/exit", "/quit", "/logout", "/login", "/background now", "/config model=haiku"} {
+		for _, c := range []string{"/logout", "/login", "/background now", "/config model=haiku"} {
 			if !errors.Is(Guard(c, u), ErrNever) {
 				t.Errorf("Guard(%q, %v) = %v, want ErrNever", c, u, Guard(c, u))
 			}
@@ -100,7 +100,7 @@ func TestGuardAndKind(t *testing.T) {
 			t.Errorf("Guard(/model sonnet, %v) let it through", u)
 		}
 		for _, c := range []string{"/mcp reconnect x", "/compact", "/compact keep: the plan", "/clear", "/context",
-			"/color cyan", "/color default", "hello", "  carry on  "} {
+			"/color cyan", "/color default", "/exit", "/quit", "hello", "  carry on  "} {
 			if err := Guard(c, u); err != nil {
 				t.Errorf("Guard(%q, %v) refused: %v", c, u, err)
 			}
@@ -126,7 +126,7 @@ func TestGuardAndKind(t *testing.T) {
 	if _, err := AddUnchecked("k", "/resume", "", time.Minute, false, time.Now(), true); err != nil {
 		t.Errorf("AddUnchecked refused: %v", err)
 	}
-	kinds := map[string]string{"/compact keep: x": "compact", "/model sonnet": "model", "/clear": "clear",
+	kinds := map[string]string{"/compact keep: x": "compact", "/model sonnet": "model", "/clear": "clear", "/exit": "exit", "/quit": "exit",
 		"/mcp reconnect echomcp": "mcp-reconnect", "/context": "slash", "continue the task": "prompt"}
 	for c, want := range kinds {
 		if got := Kind(c); got != want {
@@ -548,6 +548,40 @@ func TestRunSettlesOrphanedItem(t *testing.T) {
 	items, _ = Items("k")
 	if items[0].State != Unconfirmed || strings.Contains(screenOf(s), "SUBMITTED") {
 		t.Fatalf("item = %+v\n%s", items[0], screenOf(s))
+	}
+}
+
+// A runner that died after typing and before Enter left the item's text in
+// the box. The next runner presses Enter on it, and only on that: another
+// text in the box is left alone and the item stays unconfirmed.
+func TestRunSubmitsOrphanedTextLeftInBox(t *testing.T) {
+	for _, c := range []struct{ inBox, want string }{{"/context", "SUBMITTED: /context"}, {"my own draft", ""}} {
+		t.Run(c.inBox, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			os.MkdirAll(journal.PaneDir("k"), 0o700)
+			s, pane := fakePane(t)
+			Add("k", "/context", "carry on", 10*time.Second, true, time.Now())
+			items, _ := Items("k")
+			Set("k", items[0].ID, Running, "")
+			s.Run("send-keys", "-t", pane, "-l", c.inBox)
+			for deadline := time.Now().Add(5 * time.Second); !strings.Contains(screenOf(s), c.inBox); time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("text never reached the box:\n%s", screenOf(s))
+				}
+			}
+			Run(s, pane, "k", fastRun)
+			items, _ = Items("k")
+			got := screenOf(s)
+			if c.want != "" && !strings.Contains(got, c.want) {
+				t.Fatalf("Enter not pressed on the orphan's text: item = %+v\n%s", items[0], got)
+			}
+			if c.want == "" && (strings.Contains(got, "SUBMITTED") || items[0].State != Unconfirmed) {
+				t.Fatalf("someone else's draft was submitted, or item = %+v\n%s", items[0], got)
+			}
+			if strings.Contains(got, "carry on") && items[0].State != Done {
+				t.Fatalf("follow-up typed after a %s item", items[0].State)
+			}
+		})
 	}
 }
 

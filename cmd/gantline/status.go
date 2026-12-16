@@ -20,29 +20,30 @@ import (
 // report is what `gantline status` knows about a pane: the journal's fold,
 // plus the screen for what hooks can't say.
 type report struct {
-	Pane        string           `json:"pane"`
-	Key         string           `json:"key"`
-	Activity    string           `json:"activity"`       // after reconciling with the screen
-	Hooks       journal.Activity `json:"hooks_activity"` // what the journal alone says
-	Since       time.Time        `json:"since,omitzero"`
-	Model       string           `json:"model,omitempty"`
-	ContextPct  float64          `json:"context_pct"`
-	HasContext  bool             `json:"has_context"`
-	Mode        string           `json:"permission_mode,omitempty"`
-	Version     string           `json:"version,omitempty"`
-	Compactions int              `json:"compactions"`
-	LastError   string           `json:"last_error,omitempty"`
-	Busy        bool             `json:"screen_busy"`
-	Box         string           `json:"box"` // none, empty, pasted, draft N chars
-	Dialog      string           `json:"dialog,omitempty"`
-	Options     []screen.Option  `json:"options,omitempty"`
-	Spinner     string           `json:"spinner,omitempty"`
-	ModeLine    string           `json:"mode_line,omitempty"`
-	Note        string           `json:"note,omitempty"`
-	Drift       string           `json:"drift,omitempty"`
-	Recent      []string         `json:"recent"`
-	Queue       []string         `json:"queue,omitempty"`  // items not yet reported, newest last
-	Screen      string           `json:"screen,omitempty"` // --raw only
+	Pane        string                   `json:"pane"`
+	Key         string                   `json:"key"`
+	Activity    string                   `json:"activity"`       // after reconciling with the screen
+	Hooks       journal.Activity         `json:"hooks_activity"` // what the journal alone says
+	Since       time.Time                `json:"since,omitzero"`
+	Model       string                   `json:"model,omitempty"`
+	ContextPct  float64                  `json:"context_pct"`
+	HasContext  bool                     `json:"has_context"`
+	Limits      map[string]journal.Limit `json:"limits,omitempty"`
+	Mode        string                   `json:"permission_mode,omitempty"`
+	Version     string                   `json:"version,omitempty"`
+	Compactions int                      `json:"compactions"`
+	LastError   string                   `json:"last_error,omitempty"`
+	Busy        bool                     `json:"screen_busy"`
+	Box         string                   `json:"box"` // none, empty, pasted, draft N chars
+	Dialog      string                   `json:"dialog,omitempty"`
+	Options     []screen.Option          `json:"options,omitempty"`
+	Spinner     string                   `json:"spinner,omitempty"`
+	ModeLine    string                   `json:"mode_line,omitempty"`
+	Note        string                   `json:"note,omitempty"`
+	Drift       string                   `json:"drift,omitempty"`
+	Recent      []string                 `json:"recent"`
+	Queue       []string                 `json:"queue,omitempty"`  // items not yet reported, newest last
+	Screen      string                   `json:"screen,omitempty"` // --raw only
 }
 
 // interruptSettle is how long the screen must stay idle while the hooks
@@ -85,7 +86,7 @@ func buildReport(s tmux.Server, id, key string, now time.Time, raw bool) (report
 		return report{}, err
 	}
 	r := report{Pane: id, Key: key, Hooks: st.Activity, Since: st.Since, Model: st.Model,
-		ContextPct: st.ContextPct, HasContext: st.HasContext, Mode: st.PermissionMode,
+		ContextPct: st.ContextPct, HasContext: st.HasContext, Limits: st.Limits, Mode: st.PermissionMode,
 		Version: st.Version, Compactions: st.Compactions, LastError: st.LastError}
 	r.readScreen(capture)
 	if raw {
@@ -216,6 +217,9 @@ func (r report) brief(now time.Time) string {
 		}
 		b.WriteString("\n")
 	}
+	if u := usageLine(r.Limits, now); u != "" {
+		fmt.Fprintf(&b, "usage: %s\n", u)
+	}
 	if r.LastError != "" {
 		fmt.Fprintf(&b, "last error: %s\n", r.LastError)
 	}
@@ -270,6 +274,17 @@ func trunc(s string, n int) string {
 	return s
 }
 
+// checkedLocally reports whether dir, one version's corpus directory, marks
+// that version checked. A failed e2e run saves its screen under e2e/, so a
+// directory holding only that means the check was tried and failed.
+func checkedLocally(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	return len(entries) != 1 || entries[0].Name() != "e2e"
+}
+
 // drift says when the running Claude Code is neither a version gantline
 // shipped checked against nor one with local captures: its screens were
 // never checked against the fingerprints, so recognised dialogs and the
@@ -279,15 +294,43 @@ func drift(version string) string {
 		return ""
 	}
 	dir := filepath.Join(audit.StateDir(), "corpus")
-	if _, err := os.Stat(filepath.Join(dir, version)); err == nil {
+	if checkedLocally(filepath.Join(dir, version)) {
 		return ""
 	}
 	have := slices.Clone(screen.CheckedVersions)
 	local, _ := filepath.Glob(filepath.Join(dir, "*"))
 	for _, h := range local {
-		if b := filepath.Base(h); !slices.Contains(have, b) {
+		if b := filepath.Base(h); checkedLocally(h) && !slices.Contains(have, b) {
 			have = append(have, b)
 		}
 	}
 	return fmt.Sprintf("Claude Code %s hasn't been checked (checked: %s); screen reads may be wrong", version, strings.Join(have, ", "))
+}
+
+// usageLine renders the plan-usage windows, e.g. "5h 23% (resets 22:00),
+// 7d 41% (resets Thu 09:00)". A window whose reset time has passed is
+// left out: its figure is stale until the statusline runs again.
+func usageLine(limits map[string]journal.Limit, now time.Time) string {
+	names := map[string]string{"five_hour": "5h", "seven_day": "7d", "spend_limit": "spend"}
+	var parts []string
+	for _, w := range journal.LimitWindows {
+		l, ok := limits[w]
+		if !ok {
+			continue
+		}
+		p := fmt.Sprintf("%s %.0f%%", names[w], l.Pct)
+		if l.Resets > 0 {
+			at := time.Unix(l.Resets, 0).In(now.Location())
+			if !at.After(now) {
+				continue
+			}
+			layout := "15:04"
+			if at.Sub(now) > 20*time.Hour {
+				layout = "Mon 15:04"
+			}
+			p += " (resets " + at.Format(layout) + ")"
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, ", ")
 }

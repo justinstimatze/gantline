@@ -335,19 +335,22 @@ func trustYesSelected(capture string) bool {
 }
 
 // partOf reports whether panel has at least three non-blank lines and
-// each one is a line of full, ignoring leading and trailing spaces.
+// each one is a line of full, ignoring leading and trailing spaces. The last
+// non-blank line may be something else: Claude Code can draw a one-line
+// notice ("stop hook problem · ctrl+o to see") between the panel and the box.
 func partOf(panel, full string) bool {
 	have := map[string]bool{}
 	for _, l := range strings.Split(full, "\n") {
 		have[strings.TrimSpace(l)] = true
 	}
 	n := 0
-	for _, l := range strings.Split(panel, "\n") {
+	lines := strings.Split(strings.TrimSpace(panel), "\n")
+	for i, l := range lines {
 		if l = strings.TrimSpace(l); l == "" {
 			continue
 		}
 		if !have[l] {
-			return false
+			return i == len(lines)-1 && n >= 3
 		}
 		n++
 	}

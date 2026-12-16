@@ -31,6 +31,7 @@ const (
 // argument.
 var flags = map[string]valueKind{
 	"--add-dir": variadic, "--agent": required, "--agents": required,
+	"--allow-account-switch":               none, // listed since some version after 2.1.332
 	"--allow-dangerously-skip-permissions": none,
 	"--allowedTools":                       variadic, "--allowed-tools": variadic,
 	"--append-system-prompt": required, "--append-system-prompt-file": required,

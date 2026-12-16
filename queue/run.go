@@ -3,6 +3,7 @@ package queue
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,8 +60,7 @@ func Run(s tmux.Server, pane, key string, o RunOptions) error {
 		if items, err := Items(key); err == nil {
 			for _, it := range items {
 				if it.State == Running {
-					Set(key, it.ID, Unconfirmed, errOrphaned)
-					o.Log("%s %q: %s %s", it.ID, it.Cmd, Unconfirmed, errOrphaned)
+					r.adopt(it)
 				}
 			}
 		}
@@ -103,6 +103,47 @@ func (r *runner) run(it Item) {
 	r.o.Log("%s %q: %s %s", it.ID, it.Cmd, state, detail)
 	audit.Write(audit.Rec{Kind: "q", Pane: r.pane, Bytes: len(it.Cmd), Enters: enters, Took: time.Since(start),
 		Extra: map[string]any{"id": it.ID, "outcome": state, "cmd_kind": itemKind(it)}})
+	r.followUp(it, state)
+}
+
+// adopt settles an item whose runner died partway through. If the box
+// still holds exactly the item's text, the runner died after typing and
+// before Enter: once the pane is idle it presses Enter (say.SubmitOwn,
+// which never touches other text) and verifies as usual. Otherwise the
+// keys may already have gone in, and the item is left unconfirmed.
+func (r *runner) adopt(it Item) {
+	r.cur = it.ID
+	c, err := r.s.Capture(r.pane)
+	in, found := screen.Input(c)
+	if err != nil || !found || in == "" || !screen.SameText(in, it.Cmd) {
+		Set(r.key, it.ID, Unconfirmed, errOrphaned)
+		r.o.Log("%s %q: %s %s", it.ID, it.Cmd, Unconfirmed, errOrphaned)
+		return
+	}
+	r.o.Log("%s %q: its runner stopped before Enter; the text is still in the box", it.ID, it.Cmd)
+	deadline := time.Now().Add(lateWait)
+	if d := it.Deadline(); d.Before(deadline) {
+		deadline = d
+	}
+	state, detail := Unconfirmed, errUnsent
+	if r.waitIdle(deadline) == nil {
+		typed := time.Now()
+		if _, ok, _ := say.SubmitOwn(r.s, r.pane, it.Cmd, r.o.Say); ok {
+			SetTyped(r.key, it.ID, typed)
+			out := Verify(r.key, it.Cmd, typed, r.o.Verify)
+			state, detail = out.State, out.Detail+" (its runner stopped before Enter; a later runner pressed it)"
+			if Kind(it.Cmd) == "prompt" {
+				r.lastPrompt = typed
+			}
+		}
+	}
+	Set(r.key, it.ID, state, detail)
+	r.o.Log("%s %q: %s %s", it.ID, it.Cmd, state, detail)
+	r.followUp(it, state)
+}
+
+// followUp types it.Then after it finished done.
+func (r *runner) followUp(it Item, state string) {
 	if state != Done || it.Then == "" {
 		return
 	}
@@ -183,6 +224,15 @@ func (r *runner) attempt(it Item) (state, detail string, enters int) {
 	// A command can open a confirmation (/model mid-conversation asks
 	// "Switch model?"). Answering is a person's call (law 4), so record
 	// what is waiting and give them until the item's timeout.
+	if Kind(it.Cmd) == "exit" {
+		// /exit with background work running asks what to do with it, and
+		// the dialog can take a moment to draw: wait for it or the end.
+		for end := time.Now().Add(r.o.Verify.Start); time.Now().Before(end) && r.dialogTitle() == ""; time.Sleep(r.o.Poll) {
+			if evs, _ := journal.Events(r.key); slices.ContainsFunc(evs, func(e journal.Event) bool { return e.Ev == "SessionEnd" && e.Time().After(typed) }) {
+				break
+			}
+		}
+	}
 	if title := r.dialogTitle(); title != "" {
 		Set(r.key, it.ID, Running, "waiting for a person to answer: "+title)
 		r.o.Log("%s %q: dialog open, waiting for a person: %s", it.ID, it.Cmd, title)
@@ -224,6 +274,10 @@ func (r *runner) attempt(it Item) (state, detail string, enters int) {
 }
 
 const errOrphaned = "its runner stopped partway through; not typed again, as the keys may already have gone in"
+
+// errUnsent: an orphaned item's text sat in the box but the pane never
+// came idle (or the box changed) in time to press Enter on it.
+const errUnsent = "its runner stopped after typing and before Enter; the text is still in the box, unsent, as it never came idle: press Enter on it or clear it"
 
 var errExpired = errors.New("pane not idle before the timeout")
 

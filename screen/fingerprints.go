@@ -25,7 +25,7 @@ type Fingerprint struct {
 // CheckedVersions are the Claude Code versions whose screens the
 // fingerprints below were verified against. Add one only after the corpus
 // and e2e tests pass on it.
-var CheckedVersions = []string{"2.1.332"}
+var CheckedVersions = []string{"2.1.332", "2.1.347"}
 
 // Fingerprints is every screen state gantline recognises, for Claude Code
 // 2.1.332.

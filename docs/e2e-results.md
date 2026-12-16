@@ -2,6 +2,23 @@
 
 The tests in `e2e/` need a Claude Code login, so they don't run on every push. CI runs the unit tests on Linux and macOS against a fake Claude Code screen, and the `e2e` workflow runs the real tests on a GitHub runner when started by hand. This file records the real runs, newest first. Add a section when you run them on a new Claude Code version or change the queue runner, the screen model or `say`.
 
+## 2026-12-14, Linux
+
+Claude Code 2.1.347, Haiku sessions with a Sonnet relaunch, tmux 3.6, Linux 7.0, run under a 2 GB memory cap.
+
+| Test | Pane | Result | Wall time |
+|---|---|---|---|
+| `TestSelfControl` | 200x50 | 1 of 1 passed | 1m35s |
+| `TestSelfControl`, `GANTLINE_E2E_LIVE=1` | 56x16 | 1 of 1 passed, after two fixes | 1m45s |
+| `TestScenarios` | 200x50 | 6 of 6 passed | 36s to 1m5s |
+
+The two failed narrow-pane runs before that found:
+
+- Claude Code drew a one-line `stop hook problem · ctrl+o to see` notice under the `/context` panel, which the test's panel check didn't allow for. gantline's copy was right.
+- A mod that saves the session before a reset answered the queued `/compact` with "Saving this session first; it compacts itself when that is done." and ran the compaction itself afterwards. gantline read that as a rejection and dropped the follow-up. It now waits for the reset.
+
+`claude --help` adds `--allow-account-switch`, now in the relaunch flag table.
+
 ## 2026-11-27, Linux runner
 
 After the macOS fixes below changed the screen model and `say`, the same tests ran on GitHub's `ubuntu-26.04` runner: Claude Code 2.1.332 from npm, tmux from Ubuntu's packages, Go 1.26.11, logged in with an API key. Run 46109711920 of the `e2e` workflow:

@@ -53,12 +53,16 @@ func TestVerify(t *testing.T) {
 		{"compact hooks only", "/compact", []journal.Event{{Ev: "PreCompact"}, {Ev: "PostCompact"}}, nil, Unconfirmed},
 		{"compact auto boundary", "/compact", []journal.Event{{Ev: "PreCompact"}, {Ev: "PostCompact"}}, []string{boundary + "auto"}, Unconfirmed},
 		{"compact refused", "/compact", nil, []string{"Not enough messages to compact."}, Rejected},
+		// A mod put it off to save first; the compaction never came.
+		{"compact deferred, never ran", "/compact", nil, []string{savingFirst}, Unconfirmed},
 		{"compact silent", "/compact", nil, nil, Unconfirmed},
 		{"compact failed", "/compact", []journal.Event{{Ev: "PreCompact"}, {Ev: "StopFailure", Error: "rate_limit"}}, nil, Failed},
 		{"model done", "/model sonnet", []journal.Event{{Ev: "PostModelSwitch", RequestedModel: "sonnet", ToModel: "claude-sonnet-5-5"}}, nil, Done},
 		{"model other request", "/model sonnet", []journal.Event{{Ev: "PostModelSwitch", RequestedModel: "opus"}}, nil, Unconfirmed},
 		{"model unknown", "/model nosuchmodel", nil, []string{"Model 'nosuchmodel' not found"}, Rejected},
 		{"clear", "/clear", []journal.Event{{Ev: "SessionStart", Source: "clear"}}, nil, Done},
+		{"exit", "/exit", []journal.Event{{Ev: "SessionEnd"}}, nil, Done},
+		{"quit silent", "/quit", nil, nil, Unconfirmed},
 		{"mcp done", "/mcp reconnect echomcp", nil, []string{"Reconnected to echomcp"}, Done},
 		{"mcp unknown", "/mcp reconnect nosuch", nil, []string{`MCP server "nosuch" not found`}, Rejected},
 		{"slash output", "/context", nil, []string{"Context Usage 8%"}, Done},
@@ -90,6 +94,49 @@ func TestVerify(t *testing.T) {
 			}
 			if got := Verify("k", c.cmd, typed, fastVerify); got.State != c.want {
 				t.Fatalf("Verify(%q) = %+v, want %s", c.cmd, got, c.want)
+			}
+		})
+	}
+}
+
+const savingFirst = "Not compacted · Saving this session first; it compacts itself when that is done. Run /compact again to compact now without saving."
+
+// A mod that saves the session before a reset answers the command at once
+// and runs the reset later, past the usual wait for it to start.
+func TestVerifyDeferredReset(t *testing.T) {
+	cases := []struct {
+		cmd, out string
+		events   []journal.Event
+	}{
+		{"/compact keep: x", savingFirst, []journal.Event{{Ev: "UserPromptSubmit"}, {Ev: "Stop"}, {Ev: "PreCompact", Trigger: "manual"}, {Ev: "PostCompact", Trigger: "manual"}}},
+		{"/clear", strings.ReplaceAll(strings.ReplaceAll(savingFirst, "compacts itself", "clears itself"), "/compact", "/clear"), []journal.Event{{Ev: "UserPromptSubmit"}, {Ev: "Stop"}, {Ev: "SessionStart", Source: "clear"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.cmd, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", dir)
+			tr := filepath.Join(dir, "t.jsonl")
+			typed := time.Now()
+			os.WriteFile(tr, []byte(transcriptLine(typed.Add(time.Millisecond), true, c.out)), 0o600)
+			journal.Append("k", journal.Event{T: typed.Add(-time.Second).UnixNano(), Ev: "Stop", Transcript: tr})
+			opt := fastVerify
+			opt.Finish = 10 * time.Second
+			wrote := make(chan struct{})
+			go func() {
+				defer close(wrote)
+				time.Sleep(2 * opt.Start) // the save
+				f, _ := os.OpenFile(tr, os.O_APPEND|os.O_WRONLY, 0o600)
+				f.WriteString(boundaryLine(time.Now(), "manual"))
+				f.Close()
+				for _, e := range c.events {
+					e.T = time.Now().UnixNano()
+					journal.Append("k", e)
+				}
+			}()
+			got := Verify("k", c.cmd, typed, opt)
+			<-wrote
+			if got.State != Done {
+				t.Fatalf("Verify(%q) = %+v, want done", c.cmd, got)
 			}
 		})
 	}

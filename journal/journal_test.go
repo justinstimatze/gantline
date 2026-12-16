@@ -139,7 +139,8 @@ func TestAppendEventsRotate(t *testing.T) {
 func TestStatusRoundTrip(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	raw := `{"session_id":"s","version":"2.1.332","model":{"id":"claude-haiku-5-5","display_name":"Haiku 5.5"},
-	"context_window":{"used_percentage":8},"cost":{"total_cost_usd":1}}`
+	"context_window":{"used_percentage":8},"cost":{"total_cost_usd":1},
+	"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1738425600},"seven_day":{"used_percentage":41.2,"resets_at":1738857600}}}`
 	st, err := StatusFromStatusline([]byte(raw), base)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +150,8 @@ func TestStatusRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := ReadStatus(k)
-	if err != nil || got.ModelID != "claude-haiku-5-5" || got.ContextPct != 8 || !got.HasContext || got.Version != "2.1.332" {
+	if err != nil || got.ModelID != "claude-haiku-5-5" || got.ContextPct != 8 || !got.HasContext || got.Version != "2.1.332" ||
+		got.Limits["five_hour"] != (Limit{23.5, 1738425600}) || got.Limits["seven_day"].Pct != 41.2 || len(got.Limits) != 2 {
 		t.Fatalf("ReadStatus = %+v, %v", got, err)
 	}
 }

@@ -11,6 +11,9 @@
 #   FAKE_LOG=txt    show txt as conversation output above the box
 #   FAKE_COLLAPSE=N collapse the first N inputs that reach 20 chars into
 #                   "[Pasted text #k]", as Claude Code does with a burst
+#   FAKE_COLLAPSE_KEEP=1 keep the first 10 typed chars in front of the
+#                   placeholder, as Claude Code does when a burst lands
+#                   partway through typing
 #   FAKE_BUSY=1     mode line shows a turn running (with a background shell)
 #   FAKE_DIALOG=1   a permission dialog replaces the box; any key answers it
 #   FAKE_MENU=1     Enter on a box starting "/mo" completes it to "/model "
@@ -228,14 +231,16 @@ while true; do
 	elif [ "$c" = $'\x15' ]; then # C-u
 		buf=""
 		full=""
-	elif [ "${buf#\[Pasted}" != "$buf" ]; then
+	elif [[ "$buf" == *"[Pasted text #"* ]]; then
 		: # a collapsed paste ignores further typing until cleared
 	else
 		buf+="$c"
 		if [ "$collapse" -gt 0 ] && [ ${#buf} -ge 20 ]; then
 			collapse=$((collapse - 1))
 			pasted=$((pasted + 1))
-			buf="[Pasted text #$pasted]"
+			keep=""
+			[ "${FAKE_COLLAPSE_KEEP:-0}" = 1 ] && keep=${buf:0:10}
+			buf="$keep[Pasted text #$pasted]"
 		fi
 	fi
 	[ "${FAKE_BUSY_ON_INPUT:-0}" = 1 ] && [ -n "$buf" ] && busy=1

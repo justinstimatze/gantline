@@ -92,6 +92,8 @@ var checked = map[string]func(args []string) bool{
 	"/compact": func([]string) bool { return true },
 	"/clear":   func(a []string) bool { return len(a) == 0 },
 	"/context": func(a []string) bool { return len(a) == 0 },
+	"/exit":    func(a []string) bool { return len(a) == 0 },
+	"/quit":    func(a []string) bool { return len(a) == 0 },
 	"/mcp":     func(a []string) bool { return len(a) == 2 && a[0] == "reconnect" },
 	"/color": func(a []string) bool {
 		return len(a) == 1 && strings.Contains(" red blue green yellow purple orange pink cyan default ", " "+a[0]+" ")
@@ -100,8 +102,6 @@ var checked = map[string]func(args []string) bool{
 
 // never lists commands no flag lets through, with the reason.
 var never = map[string]string{
-	"/exit":       "it ends the session; use `gantline restart` to restart it",
-	"/quit":       "it ends the session; use `gantline restart` to restart it",
 	"/logout":     "it signs out every session on the machine",
 	"/login":      "it opens a sign-in flow that needs a person",
 	"/background": "it detaches the session from its pane, so nothing could confirm the outcome",
@@ -353,6 +353,8 @@ func Kind(cmd string) string {
 		return "model"
 	case f[0] == "/clear":
 		return "clear"
+	case f[0] == "/exit" || f[0] == "/quit":
+		return "exit"
 	case f[0] == "/mcp" && len(f) > 2 && f[1] == "reconnect":
 		return "mcp-reconnect"
 	case strings.HasPrefix(f[0], "/"):

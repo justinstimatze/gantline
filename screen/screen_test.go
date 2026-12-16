@@ -55,6 +55,9 @@ func TestPastedAndSameText(t *testing.T) {
 	if !Pasted("[Pasted text #3]") || !Pasted("[Pasted text #3 +12 lines]") || Pasted("pasted text") {
 		t.Error("Pasted misclassified")
 	}
+	if !Collapsed("/loop Work on…[Pasted text #2]") || !Collapsed("[Pasted text #1]") || Collapsed("/loop Work on it") {
+		t.Error("Collapsed misclassified")
+	}
 	// A space on a wrap point is not drawn, so the box reads it back without.
 	if !SameText("padNNNpadNNN", "padNNN padNNN") || SameText("abc", "abd") {
 		t.Error("SameText misjudged")
