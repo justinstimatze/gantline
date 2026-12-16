@@ -65,6 +65,27 @@ var scenarios = []scenario{
 		},
 	},
 	{
+		// A session ends itself when the user asked it to: /exit runs at
+		// the turn end and the SessionEnd hook confirms it.
+		name:  "exit",
+		steps: []string{"Stop every background task you have running, then run `gantline q /exit`. Then end your turn by replying only: ok"},
+		drive: func(t *testing.T, x *sess) {
+			end := x.waitEvent(t, "SessionEnd", x.start, 4*time.Minute)
+			for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+				it := x.onlyItem(t)
+				if it.State == queue.Done {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("item %+v, want done", it)
+				}
+			}
+			if stop := x.eventAfter("Stop", x.start); stop.IsZero() || end.Before(stop) {
+				t.Errorf("SessionEnd at %v came before the turn's Stop at %v", end, stop)
+			}
+		},
+	},
+	{
 		name:  "restart",
 		steps: []string{"Run `gantline restart --then '" + next + "'`. Then end your turn by replying only: ok", finish},
 		drive: func(t *testing.T, x *sess) {

@@ -131,6 +131,14 @@ func Verify(key, cmd string, typed time.Time, opt VerifyOptions) Outcome {
 			return Outcome{Done, "cleared"}
 		}
 		return Outcome{Unconfirmed, "no SessionStart(clear)"}
+	case "exit":
+		if _, ok := wait(opt.Start, func(e journal.Event) bool { return e.Ev == "SessionEnd" }); ok {
+			return Outcome{Done, "session ended"}
+		}
+		if o, ok := rejection(); ok {
+			return o
+		}
+		return Outcome{Unconfirmed, "no SessionEnd"}
 	case "mcp-reconnect":
 		server := f[2]
 		for deadline := time.Now().Add(opt.Command); ; time.Sleep(opt.Poll) {

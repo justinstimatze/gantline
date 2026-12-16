@@ -61,6 +61,8 @@ func TestVerify(t *testing.T) {
 		{"model other request", "/model sonnet", []journal.Event{{Ev: "PostModelSwitch", RequestedModel: "opus"}}, nil, Unconfirmed},
 		{"model unknown", "/model nosuchmodel", nil, []string{"Model 'nosuchmodel' not found"}, Rejected},
 		{"clear", "/clear", []journal.Event{{Ev: "SessionStart", Source: "clear"}}, nil, Done},
+		{"exit", "/exit", []journal.Event{{Ev: "SessionEnd"}}, nil, Done},
+		{"quit silent", "/quit", nil, nil, Unconfirmed},
 		{"mcp done", "/mcp reconnect echomcp", nil, []string{"Reconnected to echomcp"}, Done},
 		{"mcp unknown", "/mcp reconnect nosuch", nil, []string{`MCP server "nosuch" not found`}, Rejected},
 		{"slash output", "/context", nil, []string{"Context Usage 8%"}, Done},

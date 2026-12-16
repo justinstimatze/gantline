@@ -85,6 +85,10 @@ func queueCmd(s tmux.Server, args []string) {
 		fmt.Fprintln(os.Stderr, "gantline q: --then needs a confirmed outcome, and a staged line waits for a person's Enter; drop --then")
 		os.Exit(2)
 	}
+	if *then != "" && queue.Kind(text) == "exit" {
+		fmt.Fprintln(os.Stderr, "gantline q: nothing is left to take a follow-up after the session ends; drop --then")
+		os.Exit(2)
+	}
 	var it queue.Item
 	if *stage {
 		it, err = queue.AddStaged(key, text, *timeout, idleNow(s, id, key), time.Now(), *unchecked)

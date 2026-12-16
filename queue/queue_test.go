@@ -91,7 +91,7 @@ func TestGuardAndKind(t *testing.T) {
 				t.Errorf("Guard(%q, %v) let a picker through", c, u)
 			}
 		}
-		for _, c := range []string{"/exit", "/quit", "/logout", "/login", "/background now", "/config model=haiku"} {
+		for _, c := range []string{"/logout", "/login", "/background now", "/config model=haiku"} {
 			if !errors.Is(Guard(c, u), ErrNever) {
 				t.Errorf("Guard(%q, %v) = %v, want ErrNever", c, u, Guard(c, u))
 			}
@@ -100,7 +100,7 @@ func TestGuardAndKind(t *testing.T) {
 			t.Errorf("Guard(/model sonnet, %v) let it through", u)
 		}
 		for _, c := range []string{"/mcp reconnect x", "/compact", "/compact keep: the plan", "/clear", "/context",
-			"/color cyan", "/color default", "hello", "  carry on  "} {
+			"/color cyan", "/color default", "/exit", "/quit", "hello", "  carry on  "} {
 			if err := Guard(c, u); err != nil {
 				t.Errorf("Guard(%q, %v) refused: %v", c, u, err)
 			}
@@ -126,7 +126,7 @@ func TestGuardAndKind(t *testing.T) {
 	if _, err := AddUnchecked("k", "/resume", "", time.Minute, false, time.Now(), true); err != nil {
 		t.Errorf("AddUnchecked refused: %v", err)
 	}
-	kinds := map[string]string{"/compact keep: x": "compact", "/model sonnet": "model", "/clear": "clear",
+	kinds := map[string]string{"/compact keep: x": "compact", "/model sonnet": "model", "/clear": "clear", "/exit": "exit", "/quit": "exit",
 		"/mcp reconnect echomcp": "mcp-reconnect", "/context": "slash", "continue the task": "prompt"}
 	for c, want := range kinds {
 		if got := Kind(c); got != want {

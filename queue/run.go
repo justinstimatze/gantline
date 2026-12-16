@@ -3,6 +3,7 @@ package queue
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -223,6 +224,15 @@ func (r *runner) attempt(it Item) (state, detail string, enters int) {
 	// A command can open a confirmation (/model mid-conversation asks
 	// "Switch model?"). Answering is a person's call (law 4), so record
 	// what is waiting and give them until the item's timeout.
+	if Kind(it.Cmd) == "exit" {
+		// /exit with background work running asks what to do with it, and
+		// the dialog can take a moment to draw: wait for it or the end.
+		for end := time.Now().Add(r.o.Verify.Start); time.Now().Before(end) && r.dialogTitle() == ""; time.Sleep(r.o.Poll) {
+			if evs, _ := journal.Events(r.key); slices.ContainsFunc(evs, func(e journal.Event) bool { return e.Ev == "SessionEnd" && e.Time().After(typed) }) {
+				break
+			}
+		}
+	}
 	if title := r.dialogTitle(); title != "" {
 		Set(r.key, it.ID, Running, "waiting for a person to answer: "+title)
 		r.o.Log("%s %q: dialog open, waiting for a person: %s", it.ID, it.Cmd, title)
