@@ -32,6 +32,7 @@ type State struct {
 	Model          string // model id
 	ContextPct     float64
 	HasContext     bool
+	Limits         map[string]Limit // plan usage, from the statusline
 	Version        string
 	Compactions    int
 	LastStop       time.Time
@@ -115,6 +116,7 @@ func Fold(evs []Event, st Status) State {
 	if st.T != 0 {
 		s.Version = st.Version
 		s.ContextPct, s.HasContext = st.ContextPct, st.HasContext
+		s.Limits = st.Limits
 		if st.ModelID != "" && time.Unix(0, st.T).After(modelAt) {
 			s.Model = st.ModelID
 		}

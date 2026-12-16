@@ -215,7 +215,20 @@ type Status struct {
 	ContextPct float64 `json:"ctx_pct"`
 	HasContext bool    `json:"has_ctx"`
 	Version    string  `json:"version,omitempty"`
+	// Limits holds the plan-usage windows Claude Code passes to the
+	// statusline (subscribers only, after the first API response), keyed
+	// "five_hour", "seven_day" or "spend_limit".
+	Limits map[string]Limit `json:"limits,omitempty"`
 }
+
+// Limit is one plan-usage window: the percentage used and when it resets.
+type Limit struct {
+	Pct    float64 `json:"pct"`
+	Resets int64   `json:"resets_at,omitempty"` // Unix seconds
+}
+
+// LimitWindows lists the Limits keys in the order to show them.
+var LimitWindows = []string{"five_hour", "seven_day", "spend_limit"}
 
 // StatusFromStatusline reduces the statusline's stdin JSON to a Status.
 func StatusFromStatusline(raw []byte, now time.Time) (Status, error) {
@@ -229,6 +242,10 @@ func StatusFromStatusline(raw []byte, now time.Time) (Status, error) {
 		ContextWindow struct {
 			UsedPercentage *float64 `json:"used_percentage"`
 		} `json:"context_window"`
+		RateLimits map[string]struct {
+			UsedPercentage *float64 `json:"used_percentage"`
+			ResetsAt       int64    `json:"resets_at"`
+		} `json:"rate_limits"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return Status{}, fmt.Errorf("journal: statusline payload: %w", err)
@@ -237,6 +254,14 @@ func StatusFromStatusline(raw []byte, now time.Time) (Status, error) {
 		ModelName: in.Model.DisplayName, Version: in.Version}
 	if p := in.ContextWindow.UsedPercentage; p != nil {
 		st.ContextPct, st.HasContext = *p, true
+	}
+	for _, w := range LimitWindows {
+		if l, ok := in.RateLimits[w]; ok && l.UsedPercentage != nil {
+			if st.Limits == nil {
+				st.Limits = map[string]Limit{}
+			}
+			st.Limits[w] = Limit{Pct: *l.UsedPercentage, Resets: l.ResetsAt}
+		}
 	}
 	return st, nil
 }

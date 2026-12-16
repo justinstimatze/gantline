@@ -85,3 +85,19 @@ func TestDrift(t *testing.T) {
 		t.Errorf("drift after a failed check = %q", d)
 	}
 }
+
+func TestUsageLine(t *testing.T) {
+	now := time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
+	limits := map[string]journal.Limit{
+		"seven_day":   {Pct: 41.2, Resets: now.Add(3 * 24 * time.Hour).Unix()},
+		"five_hour":   {Pct: 23.5, Resets: now.Add(4 * time.Hour).Unix()},
+		"spend_limit": {Pct: 90, Resets: now.Add(-time.Minute).Unix()},
+	}
+	want := "5h 24% (resets 22:00), 7d 41% (resets Fri 18:00)"
+	if got := usageLine(limits, now); got != want {
+		t.Errorf("usageLine = %q, want %q", got, want)
+	}
+	if got := usageLine(nil, now); got != "" {
+		t.Errorf("usageLine(nil) = %q", got)
+	}
+}
