@@ -115,7 +115,7 @@ Control yourself (flags go before the command text):
   restart [--pane P] [--then TEXT] [--timeout D]
   restart [--pane P] --if-rss-over SIZE [--dry-run]   from a Stop hook: restart only above SIZE resident
   model   [--pane P] [--then TEXT] [--timeout D] <model>
-  nudge-reset [--over 200k] [--every 100k] [--dry-run]  from a Stop hook: past the size, ask once per step whether to /clear or /compact
+  nudge-reset [--over 200k] [--every 100k] [--quiet-after MARK] [--dry-run]  from a Stop hook: past the size, ask once per step whether to /clear or /compact
 
 Other panes:
   panes                                      tmux panes running Claude Code
