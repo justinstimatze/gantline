@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/justinstimatze/gantline/journal"
@@ -35,6 +36,7 @@ type nudgeInput struct {
 	Draft    bool // the input box holds text
 	Reentry  bool // stop_hook_active: this stop follows a hook's block
 	Subagent bool
+	Saving   bool // the last prompt carries the --quiet-after marker: a save is running
 }
 
 type nudgeState struct {
@@ -45,7 +47,7 @@ type nudgeState struct {
 // nudgeDecide returns the reason text to block with, or "" to let the stop
 // through.
 func nudgeDecide(in nudgeInput) string {
-	if in.Context <= in.Over || in.Reentry || in.Queued || in.Draft || in.Subagent {
+	if in.Context <= in.Over || in.Reentry || in.Queued || in.Draft || in.Subagent || in.Saving {
 		return ""
 	}
 	if in.Last.Session == in.Session && in.Context < in.Last.Context+in.Every {
@@ -53,20 +55,22 @@ func nudgeDecide(in nudgeInput) string {
 	}
 	k := func(n int64) string { return fmt.Sprintf("%dk", n/1000) }
 	return fmt.Sprintf("gantline: this session's context is %s tokens and every turn rereads all of it. "+
-		"If this is a work boundary (the task is done or handed off, its changes committed, and nothing waits on a background task or subagent), "+
-		"first record anything a later session needs in the project's docs, asks or memory, then end the turn by running `gantline q '/clear'`; "+
-		"if a save-before-reset hook holds the clear, do the save it asks for. "+
-		"If you are mid-task and the detail of this conversation still matters, run `gantline q '/compact'` instead when the context is mostly finished work, or carry on. "+
+		"If nothing waits on a background task or subagent and the context is mostly finished work, reset now: "+
+		"first record anything a later session needs in the project's docs, asks or memory, then end the turn by running "+
+		"`gantline q '/compact'` if the next work continues this thread, or `gantline q '/clear'` if it is unrelated; "+
+		"if a save-before-reset hook holds the reset, do the save it asks for. "+
+		"If you are in the middle of something that needs this conversation's detail, carry on. "+
 		"Either way keep this reply to one or two lines; you will be asked again at %s.",
 		k(in.Context), k(in.Context+in.Every))
 }
 
 // lastContext returns the input size of the last assistant turn in a
-// transcript, reading only its tail.
-func lastContext(path string) int64 {
+// transcript and the text of the last prompt (not a tool result), reading
+// only the file's tail.
+func lastContext(path string) (int64, string) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0
+		return 0, ""
 	}
 	defer f.Close()
 	const tail = 512 << 10
@@ -74,10 +78,33 @@ func lastContext(path string) int64 {
 		f.Seek(fi.Size()-tail, io.SeekStart)
 	}
 	var last int64
+	var prompt string
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 8<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
+		if bytes.HasPrefix(line, []byte(`{`)) && bytes.Contains(line, []byte(`"type":"user"`)) && !bytes.Contains(line, []byte(`"tool_result"`)) {
+			var u struct {
+				Message struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(line, &u) == nil {
+				var str string
+				var blocks []struct {
+					Text string `json:"text"`
+				}
+				if json.Unmarshal(u.Message.Content, &str) == nil {
+					prompt = str
+				} else if json.Unmarshal(u.Message.Content, &blocks) == nil {
+					prompt = ""
+					for _, b := range blocks {
+						prompt += b.Text
+					}
+				}
+			}
+			continue
+		}
 		if !bytes.Contains(line, []byte(`"cache_read_input_tokens"`)) {
 			continue
 		}
@@ -98,14 +125,17 @@ func lastContext(path string) int64 {
 		u := d.Message.Usage
 		last = u.In + u.Read + u.Write
 	}
-	return last
+	return last, prompt
 }
 
-// nudgeReset handles `gantline nudge-reset --over SIZE [--every SIZE] [--dry-run]`.
+// nudgeReset handles `gantline nudge-reset --over SIZE [--every SIZE] [--quiet-after MARK] [--dry-run]`.
+// --quiet-after names a marker that a save-before-reset hook puts in its save
+// prompt; while the last prompt carries it, the save is running and a second
+// reset would cut it short, so the hook stays quiet.
 // It is a Stop hook: it always exits 0 and prints either nothing or a block
 // decision.
 func nudgeReset(s tmux.Server, args []string) {
-	over, every, dry := int64(200_000), int64(100_000), false
+	over, every, dry, mark := int64(200_000), int64(100_000), false, ""
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--over" && i+1 < len(args):
@@ -114,6 +144,9 @@ func nudgeReset(s tmux.Server, args []string) {
 		case a == "--every" && i+1 < len(args):
 			i++
 			every = tokens(args[i], every)
+		case a == "--quiet-after" && i+1 < len(args):
+			i++
+			mark = args[i]
 		case a == "--dry-run":
 			dry = true
 		}
@@ -129,8 +162,9 @@ func nudgeReset(s tmux.Server, args []string) {
 	if key == "" || p.Transcript == "" {
 		return
 	}
-	in := nudgeInput{Session: p.Session, Context: lastContext(p.Transcript), Over: over, Every: every,
-		Reentry: p.Active, Last: readNudge(key)}
+	ctx, prompt := lastContext(p.Transcript)
+	in := nudgeInput{Session: p.Session, Context: ctx, Over: over, Every: every,
+		Reentry: p.Active, Last: readNudge(key), Saving: mark != "" && strings.Contains(prompt, mark)}
 	if items, _ := queue.Items(key); len(items) > 0 {
 		for _, it := range items {
 			if !queue.Final(it.State) {
