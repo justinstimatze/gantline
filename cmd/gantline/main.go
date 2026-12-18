@@ -66,6 +66,8 @@ func main() {
 		modelCmd(s, os.Args[2:])
 	case "restart":
 		restartCmd(s, os.Args[2:])
+	case "nudge-reset": // a Stop hook: never a nonzero exit
+		nudgeReset(s, os.Args[2:])
 	case "audit":
 		auditCmd(os.Args[2:])
 	case "status":
@@ -113,6 +115,7 @@ Control yourself (flags go before the command text):
   restart [--pane P] [--then TEXT] [--timeout D]
   restart [--pane P] --if-rss-over SIZE [--dry-run]   from a Stop hook: restart only above SIZE resident
   model   [--pane P] [--then TEXT] [--timeout D] <model>
+  nudge-reset [--over 200k] [--every 100k] [--dry-run]  from a Stop hook: past the size, ask once per step whether to /clear or /compact
 
 Other panes:
   panes                                      tmux panes running Claude Code

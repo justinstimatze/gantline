@@ -45,6 +45,8 @@ A `<pane>` is a tmux pane ID such as `%3`; `gantline panes` lists them. Every `g
 
 `gantline restart --if-rss-over 700M [--dry-run]` is for a Claude Code `Stop` hook: it restarts the session only when its `claude` process holds more than that much resident memory (`VmRSS`, Linux). It skips, with one line in `q.log`, when a command is already queued, a memory restart ran in the last 6 hours, a subagent transcript was written in the last 2 minutes, or the input box holds a draft. It never exits nonzero. `--dry-run` prints the decision and queues nothing.
 
+`gantline nudge-reset [--over 200k] [--every 100k] [--dry-run]` is also for a `Stop` hook, and must run synchronously. Every turn rereads the whole context, so once the last turn's input passes `--over` tokens it blocks the stop once and asks the model whether this is a work boundary: if so, save and run `gantline q '/clear'`; if mid-task, `gantline q '/compact'` or carry on. It asks again each `--every` tokens later, and stays quiet when the stop already follows a hook's block, a command is queued, a subagent is active or the input box holds a draft. Only the model decides; the hook never resets anything itself.
+
 ## Demos
 
 Both recordings are real Claude Code sessions on Haiku. The recorder changes only the home path, the user name and the subscription plan Claude Code's banner shows, and it shortens pauses to 2 seconds. The pane at the bottom runs `gantline status` every second, and the clock in the corner shows where a pause was shortened. Neither session shows a permission prompt: the demo project allows the shell, file edits and its own MCP servers, and refuses anything else without asking. It loads none of the recorder's own settings, instructions or MCP servers.
