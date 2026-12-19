@@ -89,12 +89,13 @@ var ErrNever = errors.New("queue: a session must not run this on itself")
 // by command name. Each func reports whether the arguments are a checked
 // form.
 var checked = map[string]func(args []string) bool{
-	"/compact": func([]string) bool { return true },
-	"/clear":   func(a []string) bool { return len(a) == 0 },
-	"/context": func(a []string) bool { return len(a) == 0 },
-	"/exit":    func(a []string) bool { return len(a) == 0 },
-	"/quit":    func(a []string) bool { return len(a) == 0 },
-	"/mcp":     func(a []string) bool { return len(a) == 2 && a[0] == "reconnect" },
+	"/compact":        func([]string) bool { return true },
+	"/clear":          func(a []string) bool { return len(a) == 0 },
+	"/context":        func(a []string) bool { return len(a) == 0 },
+	"/exit":           func(a []string) bool { return len(a) == 0 },
+	"/quit":           func(a []string) bool { return len(a) == 0 },
+	"/mcp":            func(a []string) bool { return len(a) == 2 && a[0] == "reconnect" },
+	"/reload-plugins": func(a []string) bool { return len(a) == 0 },
 	"/color": func(a []string) bool {
 		return len(a) == 1 && strings.Contains(" red blue green yellow purple orange pink cyan default ", " "+a[0]+" ")
 	},
@@ -136,7 +137,7 @@ func Guard(cmd string, unchecked bool) error {
 	if unchecked {
 		return nil
 	}
-	return fmt.Errorf("%w (checked: /compact [instructions], /clear, /context, /mcp reconnect <server>, /color <color>). "+
+	return fmt.Errorf("%w (checked: /compact [instructions], /clear, /context, /reload-plugins, /mcp reconnect <server>, /color <color>). "+
 		"If it opens a dialog, the session waits for a person to close it. To queue it anyway, pass --unchecked", ErrUnchecked)
 }
 
@@ -357,6 +358,8 @@ func Kind(cmd string) string {
 		return "exit"
 	case f[0] == "/mcp" && len(f) > 2 && f[1] == "reconnect":
 		return "mcp-reconnect"
+	case f[0] == "/reload-plugins":
+		return "reload-plugins"
 	case strings.HasPrefix(f[0], "/"):
 		return "slash"
 	default:

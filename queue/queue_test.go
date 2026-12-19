@@ -99,7 +99,7 @@ func TestGuardAndKind(t *testing.T) {
 		if !errors.Is(Guard("/model sonnet", u), ErrModelDefault) {
 			t.Errorf("Guard(/model sonnet, %v) let it through", u)
 		}
-		for _, c := range []string{"/mcp reconnect x", "/compact", "/compact keep: the plan", "/clear", "/context",
+		for _, c := range []string{"/mcp reconnect x", "/compact", "/compact keep: the plan", "/clear", "/context", "/reload-plugins",
 			"/color cyan", "/color default", "/exit", "/quit", "hello", "  carry on  "} {
 			if err := Guard(c, u); err != nil {
 				t.Errorf("Guard(%q, %v) refused: %v", c, u, err)
@@ -109,7 +109,7 @@ func TestGuardAndKind(t *testing.T) {
 	// Commands and forms no real session has run through q: refused, and
 	// let through with unchecked. Most open a dialog the runner can't close.
 	for _, c := range []string{"/config", "/resume", "/permissions", "/export", "/color", "/color mauve",
-		"/clear old-work", "/context all", "/mcp enable x", "/mcp reconnect", "/reload-skills", "/rename x", "/loop 5m /foo"} {
+		"/clear old-work", "/context all", "/mcp enable x", "/mcp reconnect", "/reload-skills", "/reload-plugins now", "/rename x", "/loop 5m /foo"} {
 		if !errors.Is(Guard(c, false), ErrUnchecked) {
 			t.Errorf("Guard(%q) = %v, want ErrUnchecked", c, Guard(c, false))
 		}
@@ -127,7 +127,7 @@ func TestGuardAndKind(t *testing.T) {
 		t.Errorf("AddUnchecked refused: %v", err)
 	}
 	kinds := map[string]string{"/compact keep: x": "compact", "/model sonnet": "model", "/clear": "clear", "/exit": "exit", "/quit": "exit",
-		"/mcp reconnect echomcp": "mcp-reconnect", "/context": "slash", "continue the task": "prompt"}
+		"/mcp reconnect echomcp": "mcp-reconnect", "/context": "slash", "/reload-plugins": "reload-plugins", "continue the task": "prompt"}
 	for c, want := range kinds {
 		if got := Kind(c); got != want {
 			t.Errorf("Kind(%q) = %s, want %s", c, got, want)

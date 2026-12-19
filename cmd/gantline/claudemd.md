@@ -11,7 +11,7 @@
 - To restart yourself, run `gantline restart`; to switch your own model, run `gantline model <name>`.
   Make it your last tool call too. The restart ends your background tasks, watches and `/loop`, and a
   follow-up message asks you to re-arm them, so note what was running before you restart.
-- `gantline q` takes `/compact`, `/clear`, `/context`, `/mcp reconnect <server>`, `/color <color>`, and `/exit`
+- `gantline q` takes `/compact`, `/clear`, `/context`, `/reload-plugins`, `/mcp reconnect <server>`, `/color <color>`, and `/exit`
   (only when the user asked you to end the session; stop your background tasks first, or `/exit` asks the user
   what to do with them and waits). It refuses
   other slash commands, since many open a dialog nothing would close; `--unchecked` queues one anyway. Never

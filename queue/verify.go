@@ -154,6 +154,22 @@ func Verify(key, cmd string, typed time.Time, opt VerifyOptions) Outcome {
 				return Outcome{Unconfirmed, "no reconnect result in the transcript"}
 			}
 		}
+	case "reload-plugins":
+		// One line: "Reloaded: 6 plugins · 2 skills · ...", sometimes
+		// followed by "`name@mkt` re-read from its folder: `dir`" lines.
+		for deadline := time.Now().Add(opt.Command); ; time.Sleep(opt.Poll) {
+			for _, o := range outputs() {
+				if strings.HasPrefix(o, "Reloaded:") {
+					return Outcome{Done, o}
+				}
+			}
+			if o, ok := rejection(); ok {
+				return o
+			}
+			if time.Now().After(deadline) {
+				return Outcome{Unconfirmed, "no reload result in the transcript"}
+			}
+		}
 	case "slash":
 		for deadline := time.Now().Add(opt.Command); ; time.Sleep(opt.Poll) {
 			if out := outputs(); len(out) > 0 {
