@@ -41,7 +41,8 @@ func main() {
 		}
 		target, msg := os.Args[2], os.Args[3]
 		start := time.Now()
-		opt := say.Options{}
+		// A pane on a host that just woke can take seconds to draw typed keys.
+		opt := say.Options{Late: 20 * time.Second}
 		// Never fall back to the raw target: tmux reads an empty or stale
 		// -t as "the most recently active pane", which may be someone else's.
 		id, key, err := resolve(s, target)

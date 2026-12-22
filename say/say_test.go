@@ -62,6 +62,21 @@ func TestSubmitRetriesSwallowedEnter(t *testing.T) {
 	}
 }
 
+// A session stalled after the host wakes draws typed keys seconds later.
+// Without Late, Submit reports them dropped and they sit in the box unsent.
+func TestSubmitWaitsForLateKeys(t *testing.T) {
+	s, pane := fakePane(t, "FAKE_LATE_SECS=3")
+	o := fast
+	o.Late = 10 * time.Second
+	n, err := Submit(s, pane, "drawn late", o)
+	if err != nil || n != 1 {
+		t.Fatalf("Submit = %d, %v; want 1, nil", n, err)
+	}
+	if c := screenOf(s, pane); !strings.Contains(c, "SUBMITTED: drawn late") {
+		t.Fatalf("not submitted:\n%s", c)
+	}
+}
+
 func TestSubmitGivesUp(t *testing.T) {
 	s, pane := fakePane(t, "FAKE_SWALLOW=99")
 	o := fast

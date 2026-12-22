@@ -26,8 +26,9 @@ var (
 	ErrEcho = errors.New("say: typed text did not appear in the input box")
 	// ErrDropped is ErrEcho with the box still empty: no typed key reached
 	// Claude Code. Seen just after a resumed session starts and during an
-	// auto-compaction; the keys were dropped, never replayed later, so
-	// typing again is safe.
+	// auto-compaction, where the keys were dropped for good. A stalled
+	// session (the host just woke from sleep) can instead draw them seconds
+	// later and leave them unsent; Options.Late waits for that.
 	ErrDropped = fmt.Errorf("%w; none of it reached the box", ErrEcho)
 	// ErrNotSubmitted means the text stayed in the box after every Enter.
 	ErrNotSubmitted = errors.New("say: text still in the input box after every Enter")
@@ -48,6 +49,11 @@ type Options struct {
 	Attempts int           // Enter presses before giving up. Default 6.
 	Wait     time.Duration // how long each Enter gets to empty the box. Default 2s.
 	Poll     time.Duration // screen poll interval. Default 100ms.
+
+	// Late is how much longer Submit waits for the text when the box still
+	// looks empty after Wait, before returning ErrDropped. Default none: the
+	// queue has its own handling of late keys.
+	Late time.Duration
 
 	// Lock is the pane's journal key. When set, Submit holds the pane's
 	// write lock (journal.LockWrites) from its first screen check to its
@@ -124,7 +130,7 @@ func Submit(s tmux.Server, pane, text string, opt Options) (int, error) {
 		if err := s.Paste(pane, text); err != nil {
 			return 0, err
 		}
-		if got, ok := waitInput(s, pane, opt, func(in string) bool {
+		if got, ok := waitEcho(s, pane, opt, func(in string) bool {
 			return screen.SameText(in, text) || screen.Pasted(in)
 		}); !ok {
 			clearBox(s, pane)
@@ -144,7 +150,7 @@ func Submit(s tmux.Server, pane, text string, opt Options) (int, error) {
 		if err := s.Type(pane, text, typeOpt); err != nil {
 			return 0, err
 		}
-		got, ok := waitInput(s, pane, echoOpt(opt, text), func(in string) bool {
+		got, ok := waitEcho(s, pane, echoOpt(opt, text), func(in string) bool {
 			return screen.SameText(in, text) || screen.Collapsed(in)
 		})
 		if ok && !screen.Collapsed(got) {
@@ -315,6 +321,16 @@ func waitInput(s tmux.Server, pane string, opt Options, done func(string) bool) 
 		}
 		time.Sleep(opt.Poll)
 	}
+}
+
+// waitEcho is waitInput, then opt.Late more if the box still looks empty.
+func waitEcho(s tmux.Server, pane string, opt Options, done func(string) bool) (string, bool) {
+	got, ok := waitInput(s, pane, opt, done)
+	if ok || got != "" || opt.Late <= 0 {
+		return got, ok
+	}
+	opt.Wait = opt.Late
+	return waitInput(s, pane, opt, done)
 }
 
 // clearBox empties the input box. C-u clears one wrapped line per press.
