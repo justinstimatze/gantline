@@ -307,6 +307,24 @@ func drift(version string) string {
 	return fmt.Sprintf("Claude Code %s hasn't been checked (checked: %s); screen reads may be wrong", version, strings.Join(have, ", "))
 }
 
+// limitSpans are the lengths of the windows that have a fixed one.
+var limitSpans = map[string]time.Duration{"five_hour": 5 * time.Hour, "seven_day": 7 * 24 * time.Hour}
+
+// runsOut projects when a window that ends at resets is used up, if use so far
+// is more than 5 points ahead of an even spread. It says nothing in the first
+// 5% of a window, when a few requests project wildly, or once it is used up.
+func runsOut(pct float64, span time.Duration, resets, now time.Time) (time.Time, bool) {
+	if span == 0 || pct <= 0 || pct >= 100 {
+		return time.Time{}, false
+	}
+	elapsed := span - resets.Sub(now)
+	even := 100 * float64(elapsed) / float64(span)
+	if even < 5 || pct-even <= 5 {
+		return time.Time{}, false
+	}
+	return now.Add(time.Duration(float64(elapsed) * (100 - pct) / pct)), true
+}
+
 // usageLine renders the plan-usage windows, e.g. "5h 23% (resets 22:00),
 // 7d 41% (resets Thu 09:00)". A window whose reset time has passed is
 // left out: its figure is stale until the statusline runs again.
@@ -328,7 +346,11 @@ func usageLine(limits map[string]journal.Limit, now time.Time) string {
 			if at.Sub(now) > 20*time.Hour {
 				layout = "Mon 15:04"
 			}
-			p += " (resets " + at.Format(layout) + ")"
+			p += " (resets " + at.Format(layout)
+			if out, ok := runsOut(l.Pct, limitSpans[w], at, now); ok {
+				p += ", at this pace runs out " + out.Format(layout)
+			}
+			p += ")"
 		}
 		parts = append(parts, p)
 	}

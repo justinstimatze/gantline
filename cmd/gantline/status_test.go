@@ -101,3 +101,28 @@ func TestUsageLine(t *testing.T) {
 		t.Errorf("usageLine(nil) = %q", got)
 	}
 }
+
+func TestRunsOut(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	const span = 5 * time.Hour
+	for _, c := range []struct {
+		name    string
+		pct     float64
+		elapsed time.Duration
+		want    time.Duration // from now; 0 means no projection
+	}{
+		{"over pace", 80, 2 * time.Hour, 30 * time.Minute},
+		{"on pace", 44, 2 * time.Hour, 0},
+		{"under pace", 10, 2 * time.Hour, 0},
+		{"too early", 30, 10 * time.Minute, 0},
+		{"used up", 100, 2 * time.Hour, 0},
+	} {
+		got, ok := runsOut(c.pct, span, now.Add(span-c.elapsed), now)
+		if ok != (c.want != 0) || ok && !got.Equal(now.Add(c.want)) {
+			t.Errorf("%s: runsOut = %v, %v", c.name, got, ok)
+		}
+	}
+	if _, ok := runsOut(80, 0, now.Add(time.Hour), now); ok {
+		t.Error("a window of unknown length got a projection")
+	}
+}
