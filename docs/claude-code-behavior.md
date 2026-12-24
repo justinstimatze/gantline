@@ -2,7 +2,7 @@
 
 gantline relies on how Claude Code 2.1.332 behaves, and much of that behavior isn't documented. These are the observations its code depends on. Each came from a throwaway session driven by a probe hook or a real e2e run. The raw captures are kept on the machine that took them and are not in this repository; the tests that read them skip without them.
 
-`gantline status` warns on any Claude Code version other than 2.1.332 and 2.1.347. To check it, run the e2e tests and scenarios from the README on that version, and compare `claude --help` with the `flags` table in `relaunch/argv.go`. Together they exercise the facts below. If they pass, `mkdir -p ~/.local/state/gantline/corpus/<version>` marks the version checked on that machine.
+`gantline status` warns on any Claude Code version other than 2.1.332, 2.1.347 and 2.1.358. To check it, run the e2e tests and scenarios from the README on that version, and compare `claude --help` with the `flags` table in `relaunch/argv.go`. Together they exercise the facts below. If they pass, `mkdir -p ~/.local/state/gantline/corpus/<version>` marks the version checked on that machine.
 
 ## Hooks
 
@@ -20,6 +20,8 @@ gantline relies on how Claude Code 2.1.332 behaves, and much of that behavior is
 
 - **The busy marker** is an `esc to interrupt` segment in the mode line under the input box. It isn't always the last segment: with a background shell the line reads `… · esc to interrupt · ↓ to manage`.
 - **A permission prompt** replaces the mode line, which hides the busy marker while it is up. It shows `Do you want to proceed?`, numbered options starting at `❯ 1. Yes`, and `Esc to cancel · Tab to amend`.
+- **`/exit` with background work running** opens a dialog under a `▔` rule: `Background work is running`, one `shell · <description>` row per task, then `❯ 1. Exit and stop tasks`, `2. Move to background and exit` and `3. Stay`. A short pane folds rows into `… +1 item` or cuts the options off (2.1.358, 56x16 and 40x11). The description is the one the session gave its Bash call. Each task is a shell directly under the `claude` process, whose command line ends `&& eval '<command>' < /dev/null && pwd -P >| <file>`; MCP servers sit beside it.
+- **A short pane cuts the box off.** At 40x11, text wrapped to three rows pushes the rule under the box and both footer rows off the bottom of the screen (2.1.358). At 40x16 the box shows three rows at most, under a `↑ N more` rule.
 - **During a compaction** the input box shows empty while the mode line says `esc to interrupt`. A check for an empty box alone would type into it.
 - **A partial slash command** (`/mo`) opens a menu with the first match highlighted, and Enter selects it. With arguments there is no menu. gantline presses Enter on a slash command once and never re-presses it.
 - **The dimmed suggestion** Claude Code shows in an empty box looks like a draft in a plain capture. gantline captures with escape codes and drops dim text on the prompt line.

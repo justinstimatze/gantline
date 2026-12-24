@@ -22,6 +22,13 @@
 #   FAKE_CONFIRM=1  a submitted "/model X" opens a "Switch model?" dialog
 #                   under a "▔" rule; 1 or Enter confirms (and emits the
 #                   switch), 2 goes back
+#   FAKE_EXIT_TASKS=A|B  a submitted /exit opens the "Background work is
+#                   running" dialog listing these rows after 1s (FAKE_EXIT_SLOW=N
+#                   changes that); 1 or Enter exits (and emits SessionEnd)
+#   FAKE_CLIP=N     draw only the first N rows, as a pane too short does
+#   FAKE_HALF=1     after each C-u, show a frame without the box for 0.3s, as
+#                   a capture that lands mid-redraw sees it
+#   FAKE_MAX=N      drop every key typed once the box holds N characters
 #   FAKE_BUSY_ON_INPUT=1 a turn starts as soon as the box holds text, as a
 #                   background task's notification can start one mid-typing
 #   FAKE_DEAF_SECS=N drop every key for the first N seconds, as a session
@@ -54,6 +61,7 @@ dialog=${FAKE_DIALOG:-0}
 menu=${FAKE_MENU:-0}
 confirm=${FAKE_CONFIRM:-0}
 confirming=0
+exiting=0
 pending=""
 events=${FAKE_EVENTS:-}
 busy_until=0
@@ -122,7 +130,14 @@ boxlines() {
 	done
 }
 draw() {
-	printf '\033[2J\033[H'
+	if [ -n "${FAKE_CLIP:-}" ]; then
+		printf '\033[2J\033[H%s' "$(drawall | sed 's/\r$//' | head -n "$FAKE_CLIP" | sed 's/$/\r/')"
+	else
+		printf '\033[2J\033[H'
+		drawall
+	fi
+}
+drawall() {
 	printf '  fake claude\r\n'
 	[ -n "$log" ] && printf '%s\r\n' "$log"
 	if [ "$headsup" = 1 ]; then
@@ -134,6 +149,13 @@ draw() {
 	if [ "$confirming" = 1 ]; then
 		printf '%s\r\n' "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔"
 		printf '  Switch model?\r\n  Your next response will be slower\r\n  ❯ 1. Yes, switch\r\n    2. No, go back\r\n  Enter to confirm · Esc to cancel\r\n'
+		return
+	fi
+	if [ "$exiting" = 1 ]; then
+		printf '%s\r\n' "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔"
+		printf '  Background work is running\r\n  The following will stop when you exit:\r\n\r\n'
+		printf '%s\n' "$FAKE_EXIT_TASKS" | tr '|' '\n' | sed 's/^/  /; s/$/\r/'
+		printf '\r\n  ❯ 1. Exit and stop tasks\r\n    2. Move to background and exit\r\n    3. Stay\r\n'
 		return
 	fi
 	if [ "$dialog" = 1 ]; then
@@ -202,6 +224,14 @@ while true; do
 		else
 			log="WENT BACK: $pending"
 		fi
+	elif [ "$exiting" = 1 ]; then
+		exiting=0
+		if [ "$c" = 1 ] || [ "$c" = $'\r' ] || [ -z "$c" ]; then
+			log="EXITED"
+			emit SessionEnd
+		else
+			log="STAYED"
+		fi
 	elif [ "$dialog" = 1 ]; then
 		log="DIALOG ANSWERED: $c"
 		dialog=0
@@ -221,6 +251,11 @@ while true; do
 			pending="$buf"
 			buf=""
 			confirming=1
+		elif [ -n "${FAKE_EXIT_TASKS:-}" ] && [ "$buf" = /exit ]; then
+			buf=""
+			draw
+			sleep "${FAKE_EXIT_SLOW:-1}"
+			exiting=1
 		elif [ -n "$buf" ]; then
 			log="SUBMITTED: $buf"
 			submitted "$buf"
@@ -228,11 +263,14 @@ while true; do
 		fi
 	elif [ "$c" = $'\x15' ] && [ "$rows" -gt 0 ] && [ -z "$full" ]; then # C-u: one wrapped row
 		buf=${buf:0:$(( (${#buf} - 1) / wrap * wrap ))}
+		[ "${FAKE_HALF:-0}" = 1 ] && { printf '\033[2J\033[H  fake claude\r\n'; sleep 0.3; }
 	elif [ "$c" = $'\x15' ]; then # C-u
 		buf=""
 		full=""
 	elif [[ "$buf" == *"[Pasted text #"* ]]; then
 		: # a collapsed paste ignores further typing until cleared
+	elif [ -n "${FAKE_MAX:-}" ] && [ ${#buf} -ge "$FAKE_MAX" ]; then
+		:
 	else
 		buf+="$c"
 		if [ "$collapse" -gt 0 ] && [ ${#buf} -ge 20 ]; then

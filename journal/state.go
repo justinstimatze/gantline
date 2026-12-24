@@ -152,6 +152,9 @@ type WaitOptions struct {
 	Timeout time.Duration // default 30m
 	Quiet   time.Duration // WaitTurnEnd: transcript unchanged this long; default 3s
 	Poll    time.Duration // default 250ms
+	// Fresh lets WaitTurnEnd return at once for a session that has had no
+	// turn since it started (NoTurnYet): no Stop is coming to wait for.
+	Fresh bool
 }
 
 func (o WaitOptions) withDefaults() WaitOptions {
@@ -190,6 +193,9 @@ func WaitTurnEnd(key string, since time.Time, opt WaitOptions) error {
 	opt = opt.withDefaults()
 	for deadline := time.Now().Add(opt.Timeout); time.Now().Before(deadline); time.Sleep(opt.Poll) {
 		evs, _ := Events(key)
+		if opt.Fresh && NoTurnYet(evs) {
+			return nil
+		}
 		later := After(evs, since)
 		if len(later) == 0 {
 			continue
@@ -200,6 +206,25 @@ func WaitTurnEnd(key string, since time.Time, opt WaitOptions) error {
 		}
 	}
 	return ErrTimeout
+}
+
+// NoTurnYet reports whether the session's hooks have reported its start and
+// nothing of a turn since: it is new, resumed or just cleared. False when
+// the journal holds no start, as the hooks may not be installed.
+func NoTurnYet(evs []Event) bool {
+	started := false
+	for _, e := range evs {
+		switch e.Ev {
+		case "SessionStart":
+			if e.Source != "compact" {
+				started = true
+			}
+		case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest",
+			"SubagentStart", "PreCompact", "Stop", "StopFailure", "SessionEnd":
+			started = false
+		}
+	}
+	return started
 }
 
 // quiet reports whether the transcript has not changed for d, judged from

@@ -12,11 +12,12 @@ import (
 // files in Verified; TestFingerprintsVerified fails when they don't, or when
 // a listed capture stops matching. Globs are relative to the version
 // directory of the local corpus (~/.local/state/gantline/corpus/<version>/),
-// which never enters git.
+// which never enters git. The version is 2.1.332 unless Corpus names another.
 type Fingerprint struct {
 	ID       string
 	Region   string // a name from Regions
 	Acts     bool   // say/q wait or refuse on it
+	Corpus   string // the corpus version Verified and Never name; "" is 2.1.332
 	Verified []string
 	Never    []string // corpus globs that must not match
 	Match    func(lines []string) bool
@@ -25,7 +26,7 @@ type Fingerprint struct {
 // CheckedVersions are the Claude Code versions whose screens the
 // fingerprints below were verified against. Add one only after the corpus
 // and e2e tests pass on it.
-var CheckedVersions = []string{"2.1.332", "2.1.347"}
+var CheckedVersions = []string{"2.1.332", "2.1.347", "2.1.358"}
 
 // Fingerprints is every screen state gantline recognises, for Claude Code
 // 2.1.332.
@@ -72,6 +73,15 @@ var Fingerprints = []Fingerprint{
 		Match: func(lines []string) bool {
 			return hasLine(lines, "Switch model?") && len(Options(lines)) > 0
 		},
+	},
+	{
+		// /exit with background work running. The queue runner answers it
+		// only for its own /exit, when every task is a dispatch message
+		// watch (queue/exit.go).
+		ID: "exit_background", Region: "dialog", Acts: true, Corpus: "2.1.358",
+		Verified: []string{"exit-*.txt"},
+		Never:    []string{"draft-*.txt"},
+		Match:    func(lines []string) bool { return hasLine(lines, exitTitle) },
 	},
 	{
 		// Informational: the journal's PreCompact/PostCompact are the source

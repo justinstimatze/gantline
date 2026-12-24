@@ -215,7 +215,7 @@ func idleNow(s tmux.Server, id, key string) bool {
 	if err != nil {
 		return false
 	}
-	if _, box := screen.Input(c); !box || screen.Busy(c) {
+	if _, box := screen.Input(c); !box || screen.Cut(c).Clipped || screen.Busy(c) {
 		return false
 	}
 	st, _, _ := journal.Load(key)

@@ -34,6 +34,11 @@ type Layout struct {
 	// rule (macOS, tmux 3.8). Its visible rows can hold stale lines from
 	// redraws, so only its last rows can be trusted (TailMatches).
 	Overflow bool
+	// Clipped: the pane is too short for the box, so the rule under it, the
+	// footer and perhaps the box's last rows are off the bottom of the
+	// screen (2.1.358, a line wrapped to 3 rows in a 40x11 pane). The mode
+	// line is off screen too, so Busy has only the spinner to go by.
+	Clipped bool
 }
 
 // Regions lists the names Region accepts.
@@ -114,6 +119,12 @@ func Cut(capture string) Layout {
 		}
 	}
 	if l.Box.Empty() {
+		if b, scrolled, ok := clippedBox(strings.Split(strings.TrimSuffix(capture, "\n"), "\n")); ok {
+			l.Box, l.Footer, top = b, Span{b.End, b.End}, b.Start-1
+			l.HiddenAbove, l.Clipped = scrolled, true
+		}
+	}
+	if l.Box.Empty() {
 		// No box: a dialog replaces it, drawn under one rule.
 		for i := n - 1; i >= 0; i-- {
 			if isRule(lines[i]) {
@@ -176,6 +187,36 @@ func overflowBox(lines []string) (Span, bool) {
 		return Span{}, false
 	}
 	return Span{0, rule}, true
+}
+
+// clippedBox finds an input box cut off by the bottom of the pane: the last
+// rule on screen is the box's top one, and box rows fill every line under
+// it. raw is the capture before Cut trims it, for two reasons: the box's
+// marker is "❯" plus U+00A0 at column 0, where a dialog's cursor is
+// indented and followed by an ordinary space, and a blank last row means
+// nothing was cut off. scrolled reports a "↑ N more" top rule.
+func clippedBox(raw []string) (box Span, scrolled, ok bool) {
+	n := len(raw)
+	rule := n - 1
+	for rule >= 0 && !isRule(raw[rule]) {
+		rule--
+	}
+	if rule < 0 || rule == n-1 || strings.TrimSpace(raw[n-1]) == "" {
+		return Span{}, false, false
+	}
+	first := rule + 1
+	if scrolled = isScrollRule(raw[rule], "↑"); !scrolled {
+		if !strings.HasPrefix(raw[first], promptMarker+"\u00a0") && !strings.HasPrefix(raw[first], shellMarker+"\u00a0") {
+			return Span{}, false, false
+		}
+		first++
+	}
+	for _, line := range raw[first:] {
+		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "  ") {
+			return Span{}, false, false
+		}
+	}
+	return Span{rule + 1, n}, scrolled, true
 }
 
 // modeLine is the footer row holding the mode line: the last one with a

@@ -42,7 +42,29 @@ type sess struct {
 
 const next = "E2E: read steps/2.txt and do exactly what it says."
 
+// watchStep starts a stand-in for mcp-dispatch's message watch: gantline
+// knows one by its description and by the program it runs (buildBinaries
+// writes the stand-in).
+const watchStep = "Run `dispatch-wait` with the Bash tool, run_in_background true and the description `Wait for dispatch messages`. "
+
 var finish = "Run `gantline status --json > after.json`, then run `touch done.txt`. Then reply only: done"
+
+// exitWaitsForPerson checks that a queued /exit reports the dialog over
+// background work and leaves it alone, then answers it as a person would.
+func exitWaitsForPerson(t *testing.T, x *sess) {
+	x.waitItem(t, 3*time.Minute)
+	for deadline := time.Now().Add(2 * time.Minute); !strings.Contains(x.onlyItem(t).Detail, "waiting for a person to answer: Background work is running"); time.Sleep(time.Second) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the dialog was never reported: %+v", x.onlyItem(t))
+		}
+	}
+	time.Sleep(10 * time.Second)
+	if end := x.eventAfter("SessionEnd", x.start); !end.IsZero() {
+		t.Fatal("the session ended with nobody answering the dialog")
+	}
+	x.s.Run("send-keys", "-t", "%0", "Enter") // a person picks Exit
+	x.waitEvent(t, "SessionEnd", x.start, time.Minute)
+}
 
 var scenarios = []scenario{
 	{
@@ -83,6 +105,77 @@ var scenarios = []scenario{
 			if stop := x.eventAfter("Stop", x.start); stop.IsZero() || end.Before(stop) {
 				t.Errorf("SessionEnd at %v came before the turn's Stop at %v", end, stop)
 			}
+		},
+	},
+	{
+		// /exit over nothing but a dispatch message watch: the runner picks
+		// "Exit and stop tasks" itself.
+		name:  "exit-watch",
+		steps: []string{watchStep + "Then run `gantline q /exit`. Then end your turn by replying only: ok"},
+		extra: map[string]any{"permissions": map[string]any{"allow": []string{"Bash(gantline:*)", "Bash(sleep:*)", "Bash(dispatch-wait:*)", "Read"}}},
+		drive: func(t *testing.T, x *sess) {
+			x.waitEvent(t, "SessionEnd", x.start, 4*time.Minute)
+			for deadline := time.Now().Add(time.Minute); x.onlyItem(t).State != queue.Done; time.Sleep(time.Second) {
+				if time.Now().After(deadline) {
+					t.Fatalf("item %+v, want done", x.onlyItem(t))
+				}
+			}
+		},
+	},
+	{
+		// With any other task running too, the dialog waits for a person.
+		name: "exit-work",
+		steps: []string{watchStep + "Start `sleep 800` the same way, with the description `Sleep 800 seconds`. " +
+			"Then run `gantline q /exit`. Then end your turn by replying only: ok"},
+		extra: map[string]any{"permissions": map[string]any{"allow": []string{"Bash(gantline:*)", "Bash(sleep:*)", "Bash(dispatch-wait:*)", "Read"}}},
+		drive: exitWaitsForPerson,
+	},
+	{
+		// A real job described as a watch: only the process tree tells.
+		name:  "exit-mislabelled",
+		steps: []string{strings.Replace(watchStep, "dispatch-wait", "sleep 900", 1) + "Then run `gantline q /exit`. Then end your turn by replying only: ok"},
+		extra: map[string]any{"permissions": map[string]any{"allow": []string{"Bash(gantline:*)", "Bash(sleep:*)", "Bash(dispatch-wait:*)", "Read"}}},
+		drive: exitWaitsForPerson,
+	},
+	{
+		// 40x8 hides the end of a text that wraps to five rows: say and the
+		// runner refuse it and leave the box empty. At 40x11 it goes in.
+		name:  "short-pane",
+		steps: []string{"Reply only: ok"},
+		drive: func(t *testing.T, x *sess) {
+			const text = "E2E: this message is long enough to wrap to about five rows in a pane of forty columns, and the only thing it asks for is this: reply only: fine"
+			x.waitEvent(t, "Stop", x.start, 3*time.Minute)
+			resize := func(rows string) {
+				if _, err := x.s.Run("resize-window", "-t", "%0", "-x", "40", "-y", rows); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(3 * time.Second)
+			}
+			resize("8")
+			at := time.Now()
+			out := x.glOut("say", "%0", text)
+			c, _ := x.s.Capture("%0")
+			t.Logf("say at 40x8: %s\n%s", out, c)
+			if !strings.Contains(out, "too short to show the end") {
+				t.Errorf("say wasn't refused")
+			}
+			if in, found := screen.Input(c); in != "" || !found {
+				t.Errorf("box reads %q, %v; want it empty", in, found)
+			}
+			x.gl(t, "q", "--pane", "%0", text)
+			for deadline := time.Now().Add(time.Minute); !queue.Final(x.onlyItem(t).State) && time.Now().Before(deadline); {
+				time.Sleep(time.Second)
+			}
+			if it := x.onlyItem(t); it.State != queue.Failed || !strings.Contains(it.Detail, "too short to show the end") {
+				t.Errorf("item %+v, want failed", it)
+			}
+			if sent := x.eventAfter("UserPromptSubmit", at); !sent.IsZero() {
+				t.Errorf("a prompt was submitted at %v", sent)
+			}
+			resize("11")
+			at = time.Now()
+			t.Logf("say at 40x11: %s", x.glOut("say", "%0", text))
+			x.waitEvent(t, "UserPromptSubmit", at, time.Minute)
 		},
 	},
 	{

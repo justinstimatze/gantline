@@ -27,7 +27,10 @@ type RunOptions struct {
 	// FindSession reads the pane's claude process for a relaunch; nil
 	// means relaunch.Find. Tests point it at a fake.
 	FindSession func(panePID int) (relaunch.Session, error)
-	Log         func(format string, a ...any)
+	// FindPID finds the pane's claude process for the check on /exit's
+	// background tasks; nil means relaunch.FindPID.
+	FindPID func(panePID int) (int, error)
+	Log     func(format string, a ...any)
 }
 
 // Run is the pane's queue runner. It returns at once if another runner holds
@@ -174,6 +177,7 @@ func (r *runner) attempt(it Item) (state, detail string, enters int) {
 	if !it.IdleAtEnq || !r.lastPrompt.IsZero() {
 		w := r.o.Turn
 		w.Timeout = time.Until(deadline)
+		w.Fresh = r.lastPrompt.IsZero()
 		if err := journal.WaitTurnEnd(r.key, since, w); err != nil {
 			return Expired, "no turn end before the timeout", 0
 		}
@@ -222,14 +226,36 @@ func (r *runner) attempt(it Item) (state, detail string, enters int) {
 		return Failed, err.Error(), n
 	}
 	// A command can open a confirmation (/model mid-conversation asks
-	// "Switch model?"). Answering is a person's call (law 4), so record
-	// what is waiting and give them until the item's timeout.
+	// "Switch model?"). Answering is a person's call (law 4), except for
+	// /exit over nothing but message watches (answerExit), so record what
+	// is waiting and give them until the item's timeout.
 	if Kind(it.Cmd) == "exit" {
 		// /exit with background work running asks what to do with it, and
 		// the dialog can take a moment to draw: wait for it or the end.
-		for end := time.Now().Add(r.o.Verify.Start); time.Now().Before(end) && r.dialogTitle() == ""; time.Sleep(r.o.Poll) {
+		for end := time.Now().Add(r.o.Verify.withDefaults().Start); time.Now().Before(end) && r.dialogTitle() == ""; time.Sleep(r.o.Poll) {
 			if evs, _ := journal.Events(r.key); slices.ContainsFunc(evs, func(e journal.Event) bool { return e.Ev == "SessionEnd" && e.Time().After(typed) }) {
 				break
+			}
+		}
+		// Again if the dialog is still up 2s later: the Enter was dropped.
+		settle := time.Now().Add(exitSettle)
+		if deadline.Before(settle) {
+			settle = deadline
+		}
+		for try := 0; try < 3 && r.dialogTitle() != ""; {
+			if err := r.answerExit(); err != nil {
+				if time.Now().Before(settle) {
+					time.Sleep(r.o.Poll)
+					continue
+				}
+				r.o.Log("%s %q: leaving the dialog to a person: %v", it.ID, it.Cmd, err)
+				break
+			}
+			try++
+			n++
+			r.o.Log("%s %q: only dispatch message watches were running; chose Exit", it.ID, it.Cmd)
+			for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && r.dialogTitle() != ""; {
+				time.Sleep(r.o.Poll)
 			}
 		}
 	}
@@ -437,6 +463,8 @@ func (r *runner) waitIdle(deadline time.Time) error {
 		}
 		_, box := screen.Input(c)
 		switch {
+		case screen.Cut(c).Clipped:
+			why = "the pane is too short to show the whole input box and the mode line"
 		case screen.Busy(c):
 			why = "the screen shows a turn running"
 		case !box:

@@ -182,6 +182,28 @@ func TestWaitTurnEndIgnoresEarlierStop(t *testing.T) {
 	}
 }
 
+func TestNoTurnYet(t *testing.T) {
+	ev := func(names ...string) (evs []Event) {
+		for _, n := range names {
+			name, source, _ := strings.Cut(n, ":")
+			evs = append(evs, Event{Ev: name, Source: source})
+		}
+		return evs
+	}
+	for _, evs := range [][]Event{ev("SessionStart:startup"), ev("SessionStart:startup", "Notification"),
+		ev("UserPromptSubmit", "PostToolUse", "SessionEnd", "SessionStart:resume"), ev("Stop", "SessionStart:clear")} {
+		if !NoTurnYet(evs) {
+			t.Errorf("NoTurnYet(%v) = false", evs)
+		}
+	}
+	for _, evs := range [][]Event{nil, ev("Notification"), ev("SessionStart:startup", "UserPromptSubmit"), ev("SessionStart:startup", "PostToolUse"),
+		ev("SessionStart:startup", "UserPromptSubmit", "PreCompact", "SessionStart:compact"), ev("SessionStart:startup", "SessionEnd")} {
+		if NoTurnYet(evs) {
+			t.Errorf("NoTurnYet(%v) = true", evs)
+		}
+	}
+}
+
 // A blocked stop: Stop, then more of the turn. WaitTurnEnd must hold until
 // the turn really stops and the transcript goes quiet.
 func TestWaitTurnEndHoldsThroughBlockedStop(t *testing.T) {
