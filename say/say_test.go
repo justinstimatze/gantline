@@ -92,10 +92,95 @@ func TestCutOffTextIsNotSubmitted(t *testing.T) {
 				if err := send(s, pane); !errors.Is(err, ErrCutOff) {
 					t.Errorf("err = %v, want ErrCutOff", err)
 				}
-				if c := screenOf(s, pane); strings.Contains(c, "SUBMITTED") || !strings.Contains(c, "Try ") {
+				if in, c := settled(s, pane, ""); in != "" || strings.Contains(c, "SUBMITTED") {
 					t.Errorf("submitted, or text left in the box:\n%s", c)
 				}
 			})
+		}
+	}
+}
+
+// halfDrawn puts a tmux stand-in on PATH. The second screen read waits until
+// the box shows want, the third outlasts a one-second wait, and the reads
+// numbered in half see a frame without the box.
+func halfDrawn(t *testing.T, want string, half ...int) {
+	t.Helper()
+	tmuxBin, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux not installed")
+	}
+	dir := t.TempDir()
+	script := `#!/usr/bin/env bash
+case " $* " in *" capture-pane "*) ;; *) exec "` + tmuxBin + `" "$@" ;; esac
+echo x >> "` + dir + `/reads"
+n=$(($(wc -l < "` + dir + `/reads")))
+if [ "$n" -eq 2 ]; then
+	for i in {1..100}; do
+		"` + tmuxBin + `" "$@" | grep -q "` + want + `" && break
+		sleep 0.05
+	done
+fi
+[ "$n" -eq 3 ] && sleep 1.5
+case "` + strings.Trim(fmt.Sprint(half), "[]") + `" in *"$n"*) echo "  fake claude"; exit ;; esac
+exec "` + tmuxBin + `" "$@"
+`
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+var oneSecond = Options{Wait: time.Second, Poll: 20 * time.Millisecond}
+
+// The last look before the wait ends, and the first one of the clearing, can
+// each land on a half-drawn frame. The text seen before that still counts as
+// typed, and is cleared.
+func TestHalfDrawnFrameLeavesNoText(t *testing.T) {
+	text := "Open docs/notes/some-long-file-name.md and list each heading in it. Then count the words in the file, from start to end ok."
+	for name, send := range map[string]func(tmux.Server, string) error{
+		"Submit": func(s tmux.Server, p string) error { _, err := Submit(s, p, text, oneSecond); return err },
+		"Stage":  func(s tmux.Server, p string) error { return Stage(s, p, text, oneSecond) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, pane := fakePane(t, "FAKE_BOX_ROWS=3", "FAKE_MAX=90")
+			halfDrawn(t, "count the words", 3, 4)
+			if err := send(s, pane); !errors.Is(err, ErrEcho) || errors.Is(err, ErrDropped) {
+				t.Errorf("err = %v, want ErrEcho and not ErrDropped", err)
+			}
+			if in, c := settled(s, pane, ""); in != "" {
+				t.Errorf("text left in the box:\n%s", c)
+			}
+		})
+	}
+}
+
+// After an Enter that Claude Code swallowed, a half-drawn frame is no sign
+// that a dialog replaced the box and the text went in.
+func TestHalfDrawnFrameIsNotSubmitted(t *testing.T) {
+	s, pane := fakePane(t, "FAKE_SWALLOW=1")
+	halfDrawn(t, "retry me", 4)
+	if n, err := Submit(s, pane, "retry me", oneSecond); err != nil || n != 2 {
+		t.Errorf("Submit = %d, %v; want 2, nil", n, err)
+	}
+	if in, c := settled(s, pane, ""); in != "" {
+		t.Errorf("text left in the box:\n%s", c)
+	}
+}
+
+// settled waits up to two seconds for the box to read want, past frames
+// still being drawn, and returns what it last read and the screen.
+func settled(s tmux.Server, pane, want string) (in, c string) {
+	for end := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		c = screenOf(s, pane)
+		in, found := screen.Input(c)
+		if found && in == want {
+			return in, c
+		}
+		if time.Now().After(end) {
+			if !found {
+				in = "no box"
+			}
+			return in, c
 		}
 	}
 }

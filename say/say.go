@@ -302,10 +302,11 @@ func pressEnter(s tmux.Server, pane, text string, opt Options) (int, error) {
 		}
 		// The box was replaced (a confirmation dialog, such as /model's
 		// "Switch model?"): the text left the box, so it was submitted.
-		if c, err := s.Capture(pane); err == nil {
-			if _, found := screen.Input(c); !found {
+		if _, in, found, err := look(s, pane); err == nil {
+			if !found || in == "" {
 				return attempt, nil
 			}
+			got = in
 		}
 		if !unchanged(got) {
 			return attempt, fmt.Errorf("%w: after Enter the box shows %q; not pressing again", ErrNotSubmitted, clip(got))
@@ -315,21 +316,37 @@ func pressEnter(s tmux.Server, pane, text string, opt Options) (int, error) {
 }
 
 // waitInput polls the input box until done(text) holds or opt.Wait passes,
-// returning the last text seen.
+// returning the last text seen. A frame without a box doesn't change that:
+// it may be half drawn, and "" would say the box is empty.
 func waitInput(s tmux.Server, pane string, opt Options, done func(string) bool) (string, bool) {
 	var last string
 	for deadline := time.Now().Add(opt.Wait); ; {
 		if c, err := s.Capture(pane); err == nil {
-			in, found := screen.Input(c)
-			last = in
-			if found && done(in) {
-				return in, true
+			if in, found := screen.Input(c); found {
+				last = in
+				if done(in) {
+					return in, true
+				}
 			}
 		}
 		if time.Now().After(deadline) {
 			return last, false
 		}
 		time.Sleep(opt.Poll)
+	}
+}
+
+// look reads the input box, looking again for up to half a second while the
+// screen shows none: a capture can land on a half-drawn frame.
+func look(s tmux.Server, pane string) (capture, in string, found bool, err error) {
+	for try := 0; ; try++ {
+		if capture, err = s.Capture(pane); err != nil {
+			return "", "", false, err
+		}
+		if in, found = screen.Input(capture); found || try == 10 {
+			return capture, in, found, nil
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -343,27 +360,18 @@ func waitEcho(s tmux.Server, pane string, opt Options, done func(string) bool) (
 	return waitInput(s, pane, opt, done)
 }
 
-// clearBox empties the input box. C-u clears one wrapped line per press.
 // ClearOwn empties the input box if it holds exactly text: keys the caller
 // typed itself and couldn't submit (a turn started, or Enter was dropped).
 // It never touches anything else, which may be a person's draft. It reports
 // whether the box is empty afterwards.
 func ClearOwn(s tmux.Server, pane, text string) bool {
-	c, err := s.Capture(pane)
-	if err != nil {
-		return false
-	}
-	in, ok := screen.Input(c)
-	if !ok || in == "" || !ownText(c, in, text) {
+	c, in, ok, err := look(s, pane)
+	if err != nil || !ok || in == "" || !ownText(c, in, text) {
 		return false
 	}
 	clearBox(s, pane)
-	c, err = s.Capture(pane)
-	if err != nil {
-		return false
-	}
-	in, _ = screen.Input(c)
-	return in == ""
+	_, in, ok, err = look(s, pane)
+	return err == nil && ok && in == ""
 }
 
 // ownText reports whether the box's text in is what the caller typed, or
@@ -400,6 +408,7 @@ func SubmitOwn(s tmux.Server, pane, text string, opt Options) (n int, ok bool, e
 	return n, err == nil, err
 }
 
+// clearBox empties the input box. C-u clears one wrapped line per press.
 func clearBox(s tmux.Server, pane string) {
 	for range 60 {
 		c, err := s.Capture(pane)

@@ -181,6 +181,7 @@ drawn_busy=$(isbusy && echo 1 || echo 0)
 while true; do
 	IFS= read -rsn1 -t 0.2 c
 	rc=$?
+	[ $rc -gt 128 ] && [ -n "$c" ] && rc=0 # the key came as the wait ran out
 	if [ $rc -gt 128 ] && [ -n "$late" ] && [ "$(date +%s)" -ge "$late_until" ]; then
 		buf+="$late"
 		late=""
@@ -282,5 +283,7 @@ while true; do
 		fi
 	fi
 	[ "${FAKE_BUSY_ON_INPUT:-0}" = 1 ] && [ -n "$buf" ] && busy=1
-	draw
+	# More keys waiting: draw after them. A draw per key falls seconds behind
+	# the typing on a slow host.
+	read -t 0 || draw
 done
