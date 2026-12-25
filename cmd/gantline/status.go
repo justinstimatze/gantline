@@ -167,14 +167,18 @@ func (r *report) readScreen(capture string) {
 		r.Options = screen.Options(lines)
 	}
 	switch in, found := screen.Input(capture); {
+	case !found && l.Clipped:
+		r.Box = "cut off by the bottom of the pane (too short)"
 	case !found:
 		r.Box = "none"
 	case in == "":
 		r.Box = "empty"
 	case screen.Pasted(in):
 		r.Box = "pasted"
+	case strings.HasSuffix(in, screen.Cutoff):
+		r.Box = fmt.Sprintf("draft of %d chars or more, cut off by the bottom of the pane", len([]rune(screen.Shown(in))))
 	case strings.Contains(in, screen.Hidden):
-		r.Box = fmt.Sprintf("draft over %d chars, scrolled", len([]rune(strings.ReplaceAll(in, screen.Hidden, ""))))
+		r.Box = fmt.Sprintf("draft over %d chars, scrolled", len([]rune(screen.Shown(in))))
 	default:
 		r.Box = fmt.Sprintf("draft %d chars", len([]rune(in)))
 	}

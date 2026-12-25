@@ -101,7 +101,7 @@ func TestStripANSI(t *testing.T) {
 // the table can't grow an entry nothing in git exercises.
 func TestEveryFingerprintHasSyntheticCase(t *testing.T) {
 	seen := map[string]bool{}
-	for _, s := range []string{idleScreen, compactingScreen, dialogScreen, wrappedScreen, trustScreen, modelSwitchScreen, agentListScreen} {
+	for _, s := range []string{idleScreen, compactingScreen, dialogScreen, wrappedScreen, trustScreen, modelSwitchScreen, agentListScreen, exitScreen} {
 		for _, id := range Match(Cut(s)) {
 			seen[id] = true
 		}
@@ -127,6 +127,9 @@ func TestTrustDialogCursorOnYes(t *testing.T) {
 var modelSwitchScreen = "● done\n✻ Cogitated for 14s · done 11:19 PM\n" + strings.Repeat("▔", 40) + "\n" +
 	"  Switch model?\n  Your next response will be slower and use more tokens\n\n" +
 	"  ❯ 1. Yes, switch to Sonnet 5.5\n    2. No, go back\n  Enter to confirm · Esc to cancel\n"
+
+var exitScreen = "● ok\n" + strings.Repeat("▔", 40) + "\n  Background work is running\n  The following will stop when you exit:\n\n" +
+	"  shell · Sleep 900 seconds\n\n  ❯ 1. Exit and stop tasks\n    2. Move to background and exit\n    3. Stay\n"
 
 var agentListScreen = "❯ do the thing\n✻ Transmuting… (1m 7s)\n\n" + strings.Repeat("─", 40) + " demo ─\n❯\u00a0\n" + rule + "\n" +
 	"  Opus 5.5 · repo · ctx23%\n  ⏵⏵ bypass permissions on · 3 background tasks · esc to interrupt · ↓ to manage\n\n" +
@@ -160,14 +163,21 @@ func loadFrame(t *testing.T, path string) Layout {
 // fingerprint that say/q act on names real captures, each of those matches,
 // and no capture listed under Never matches. Skips without a corpus.
 func TestFingerprintsVerified(t *testing.T) {
-	dir := corpusDir("2.1.332")
-	if dir == "" {
-		t.Skip("no local corpus")
-	}
+	checked := 0
 	for _, f := range Fingerprints {
 		if f.Acts && len(f.Verified) == 0 {
 			t.Errorf("%s acts on the screen but names no verifying capture", f.ID)
 		}
+		version := f.Corpus
+		if version == "" {
+			version = "2.1.332"
+		}
+		dir := corpusDir(version)
+		// An empty directory only marks the version checked.
+		if have, _ := filepath.Glob(filepath.Join(dir, "*.txt")); dir == "" || len(have) == 0 {
+			continue
+		}
+		checked++
 		for _, g := range f.Verified {
 			files, _ := filepath.Glob(filepath.Join(dir, g))
 			if len(files) == 0 {
@@ -187,6 +197,9 @@ func TestFingerprintsVerified(t *testing.T) {
 				}
 			}
 		}
+	}
+	if checked == 0 {
+		t.Skip("no local corpus")
 	}
 }
 

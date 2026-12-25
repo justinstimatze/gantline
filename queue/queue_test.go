@@ -705,6 +705,26 @@ func TestRunCompactsInShortPane(t *testing.T) {
 	}
 }
 
+// Keys lost past the last row a short pane shows: the item fails and says
+// why, with nothing submitted and nothing left in the box.
+func TestRunNeverSubmitsCutOffText(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	os.MkdirAll(journal.PaneDir("k"), 0o700)
+	s, pane := fakePane(t, "FAKE_BOX_ROWS=3", "FAKE_CLIP=4", "FAKE_MAX=90", "FAKE_EVENTS="+eventsPath("k"))
+	if _, err := s.Run("resize-window", "-t", pane, "-x", "200", "-y", "4"); err != nil {
+		t.Fatal(err)
+	}
+	Add("k", "Open docs/notes/some-long-file-name.md and list each heading in it. Then count the words in the file, from start to end ok.", "", 10*time.Second, true, time.Now())
+	Run(s, pane, "k", fastRun)
+	items, _ := Items("k")
+	if items[0].State != Failed || !strings.Contains(items[0].Detail, "pane is too short") {
+		t.Errorf("item = %+v", items[0])
+	}
+	if c := screenOf(s); strings.Contains(c, "SUBMITTED") || !strings.Contains(c, "Try ") {
+		t.Errorf("submitted, or text left in the box:\n%s", c)
+	}
+}
+
 // Whatever stops a delivery partway, the runner's own text doesn't stay in
 // the box, where the next thing typed would join it.
 func TestRunLeavesNoUnsentText(t *testing.T) {

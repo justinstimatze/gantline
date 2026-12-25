@@ -92,7 +92,8 @@ func guardServers(t *testing.T) {
 	}()
 }
 
-// buildBinaries builds gantline and the echo MCP server into a temp dir.
+// buildBinaries builds gantline and the echo MCP server into a temp dir,
+// with a stand-in for dispatch-wait beside them.
 func buildBinaries(t *testing.T) string {
 	bin := t.TempDir()
 	for _, b := range []struct{ dir, pkg, out string }{
@@ -105,7 +106,28 @@ func buildBinaries(t *testing.T) string {
 			t.Fatalf("build %s: %v\n%s", b.out, err, out)
 		}
 	}
+	// A stand-in for mcp-dispatch's dispatch-wait, run by python3 like it.
+	if err := os.WriteFile(filepath.Join(bin, "dispatch-wait"), []byte("#!/usr/bin/env python3\nimport time\ntime.sleep(900)\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	return bin
+}
+
+// userPlugins turns every plugin the user has enabled off for the scratch
+// project. A plugin can hold or rewrite prompts (one held each for up to a
+// minute), and the tests are about gantline.
+func userPlugins() map[string]bool {
+	home, _ := os.UserHomeDir()
+	data, _ := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	var v struct {
+		EnabledPlugins map[string]any `json:"enabledPlugins"`
+	}
+	json.Unmarshal(data, &v)
+	off := map[string]bool{}
+	for name := range v.EnabledPlugins {
+		off[name] = false
+	}
+	return off
 }
 
 // settingsModel is the "model" key of ~/.claude/settings.json, or "".
@@ -234,6 +256,9 @@ func writeProject(t *testing.T, project, bin string, steps []string, extra map[s
 		"statusLine":                 map[string]any{"type": "command", "command": g + " statusline"},
 		"enableAllProjectMcpServers": true,
 		"permissions":                map[string]any{"allow": []string{"Bash(gantline:*)", "Bash(touch:*)", "Read"}},
+	}
+	if off := userPlugins(); len(off) > 0 {
+		settings["enabledPlugins"] = off
 	}
 	for k, v := range extra {
 		settings[k] = v

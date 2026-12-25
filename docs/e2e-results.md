@@ -2,6 +2,25 @@
 
 The tests in `e2e/` need a Claude Code login, so they don't run on every push. CI runs the unit tests on Linux and macOS against a fake Claude Code screen, and the `e2e` workflow runs the real tests on a GitHub runner when started by hand. This file records the real runs, newest first. Add a section when you run them on a new Claude Code version or change the queue runner, the screen model or `say`.
 
+## 2026-12-23, Linux
+
+Claude Code 2.1.358, Haiku sessions with a Sonnet relaunch, tmux 3.6, Go 1.26.0, Linux 7.0. The three rows ran at the same time.
+
+| Test | Pane | Result | Wall time |
+|---|---|---|---|
+| `TestSelfControl`, `GANTLINE_E2E_LIVE=1` | 56x16 | 1 of 1 passed | 1m45s |
+| `TestScenarios`: `clear`, `exit`, `exit-watch`, `exit-work` | 200x50 | 4 of 4 passed | 25s to 40s |
+| `TestScenarios`: `restart`, `draft`, `permission`, `esc`, `killed-runner` | 200x50 | 5 of 5 passed | 30s to 1m8s |
+
+`claude --help` lists no flag the relaunch table lacks. The screens and hooks gantline already relied on had not moved.
+
+An earlier start was stopped partway: a plugin in the user's settings held each prompt for up to a minute. The harness now turns user plugins off in its scratch project.
+
+Tried by hand in the same session, each failing on the build before and passing after:
+
+- `gantline say` in a 40x11 pane. Wrapped text pushes the bottom of the box off screen, and gantline saw no box.
+- `gantline q` sent while a new session was still starting. It waited for the end of a turn that never ran.
+
 ## 2026-12-14, Linux
 
 Claude Code 2.1.347, Haiku sessions with a Sonnet relaunch, tmux 3.6, Linux 7.0, run under a 2 GB memory cap.

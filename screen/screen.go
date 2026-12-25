@@ -74,11 +74,17 @@ func Input(capture string) (text string, found bool) {
 	text = strings.Join(parts, "")
 	for _, p := range placeholders {
 		if strings.HasPrefix(text, p) {
+			if l.Clipped {
+				return "", false
+			}
 			if shell {
 				return ShellEmpty, true
 			}
 			return "", true
 		}
+	}
+	if l.Clipped && text == "" {
+		return "", false // rows below may hold text: not known to be empty
 	}
 	if shell {
 		text = shellMarker + text
@@ -89,6 +95,9 @@ func Input(capture string) (text string, found bool) {
 	if l.HiddenBelow {
 		text += Hidden
 	}
+	if l.Clipped {
+		text += Cutoff
+	}
 	return text, true
 }
 
@@ -96,6 +105,16 @@ func Input(capture string) (text string, found bool) {
 // screen. It can't be typed or drawn, so text holding it is never mistaken
 // for anything a person wrote; SameText matches the rows around it.
 const Hidden = "\x00"
+
+// Cutoff ends Input's text for a box the bottom of the pane cuts off
+// (Layout.Clipped). Unlike Hidden it doesn't say rows are missing: the text
+// may be whole with only the rule under it off screen.
+const Cutoff = "\x01"
+
+// Shown is Input's text without the Hidden and Cutoff marks, for display.
+func Shown(input string) string {
+	return strings.NewReplacer(Hidden, "", Cutoff, "").Replace(input)
+}
 
 // Busy reports whether Claude Code shows it is working: while a turn, a
 // compaction or the prompt hooks run, the mode line at the bottom carries an
@@ -157,16 +176,22 @@ func Collapsed(input string) bool {
 // ignoring spaces: a space that falls on a line wrap is not drawn. When
 // the box scrolled (input holds Hidden), the rows it shows must be the
 // matching part of typed: its end when rows above are hidden, its start
-// when rows below are, somewhere inside when both are.
+// when rows below are, somewhere inside when both are. A box cut off by the
+// bottom of the pane (Cutoff) may also show all of typed.
 func SameText(input, typed string) bool {
 	in, t := strings.ReplaceAll(input, " ", ""), strings.ReplaceAll(typed, " ", "")
+	in, cut := strings.CutSuffix(in, Cutoff)
 	above, below := strings.HasPrefix(in, Hidden), strings.HasSuffix(in, Hidden)
 	in = strings.Trim(in, Hidden)
 	switch {
-	case !above && !below:
+	case !above && !below && !cut:
 		return in == t
 	case in == "":
 		return false
+	case cut && above:
+		return strings.Contains(t, in)
+	case cut:
+		return strings.HasPrefix(t, in)
 	case above && below:
 		return strings.Contains(t, in) && in != t
 	case above:
@@ -174,6 +199,29 @@ func SameText(input, typed string) bool {
 	default:
 		return strings.HasPrefix(t, in) && in != t
 	}
+}
+
+// EndShown reports whether input matches typed (SameText) and shows typed's
+// end. SameText alone also accepts a box whose last rows are off screen,
+// which is enough to recognise text but not to know that all of it arrived.
+// In a box cut off by the bottom of the pane, rows that are also found
+// earlier in typed don't count as its end.
+func EndShown(input, typed string) bool {
+	if !SameText(input, typed) {
+		return false
+	}
+	in, t := strings.ReplaceAll(input, " ", ""), strings.ReplaceAll(typed, " ", "")
+	in, cut := strings.CutSuffix(in, Cutoff)
+	in, above := strings.CutPrefix(in, Hidden)
+	switch {
+	case strings.HasSuffix(in, Hidden):
+		return false
+	case !cut:
+		return true
+	case !above:
+		return in == t
+	}
+	return strings.HasSuffix(t, in) && strings.Index(t, in) == len(t)-len(in)
 }
 
 // TailMatches reports whether an overflowed box (Layout.Overflow) ends

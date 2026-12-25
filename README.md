@@ -9,7 +9,7 @@ A *pane* is the tmux pane the session runs in. A *turn* is one cycle of the sess
 > - compact, clear or restart the session, or reconnect its MCP servers;
 > - type into any other pane on the same tmux server with `gantline say`, including a plain shell, and including `!` commands and slash commands into another Claude Code session.
 >
-> gantline's guards are narrow. The queue runner never types over a person's draft, into an open dialog or during a turn, and nothing in gantline answers a permission prompt. `gantline say` has none of these guards, and nothing in gantline asks for confirmation. Run it in a container or VM you would trust with an unattended agent, with no credentials it doesn't need and nothing you can't afford to lose.
+> gantline's guards are narrow. The queue runner never types over a person's draft, into an open dialog or during a turn, and nothing in gantline answers a permission prompt. The one dialog it answers is its own `/exit`'s, when only dispatch message watches are running. `gantline say` has none of these guards, and nothing in gantline asks for confirmation. Run it in a container or VM you would trust with an unattended agent, with no credentials it doesn't need and nothing you can't afford to lose.
 
 ## What this makes possible
 
@@ -73,7 +73,7 @@ You need:
 
 - Linux or macOS, and tmux 3.0 or later. gantline drives panes with `tmux send-keys`. The real-session tests ran on Linux and on a GitHub macOS runner ([results](docs/e2e-results.md)). On macOS, Claude Code draws an input box taller than the pane at full height, so the top scrolls off and redraws can leave stray rows. gantline reads the end of the box there. If only the end matches what it typed, it checks the instructions Claude Code recorded in the transcript after the compaction and reports `failed` when they differ. Any other slash command that tall waits, logging why, until it expires.
 - Go 1.26 or later (`go version`), with `$(go env GOPATH)/bin` on your `PATH`. An older Go 1.21+ downloads 1.26 by itself when `GOTOOLCHAIN` is left at its default.
-- Claude Code 2.1.332 or 2.1.347 (`claude --version`), the versions gantline has been tested on. gantline reads screen strings from it. Others may work, but a new version can move the strings gantline acts on, and `gantline status` warns when the running version hasn't been checked. [`docs/claude-code-behavior.md`](docs/claude-code-behavior.md) lists the behavior gantline relies on.
+- Claude Code 2.1.332, 2.1.347 or 2.1.358 (`claude --version`), the versions gantline has been tested on. gantline reads screen strings from it. Others may work, but a new version can move the strings gantline acts on, and `gantline status` warns when the running version hasn't been checked. [`docs/claude-code-behavior.md`](docs/claude-code-behavior.md) lists the behavior gantline relies on.
 - `jq`, which `gantline install` uses to validate the settings it writes.
 
 ## Install gantline
@@ -118,7 +118,7 @@ Run these steps inside the container or VM the warning above describes, as the u
      follow-up message asks you to re-arm them, so note what was running before you restart.
    - `gantline q` takes `/compact`, `/clear`, `/context`, `/reload-plugins`, `/mcp reconnect <server>`, `/color <color>`, and `/exit`
   (only when the user asked you to end the session; stop your background tasks first, or `/exit` asks the user
-  what to do with them and waits). It refuses
+  what to do with them and waits; a dispatch message watch can stay, gantline ends it). It refuses
      other slash commands, since many open a dialog nothing would close; `--unchecked` queues one anyway. Never
      queue `/model` (it changes every new session's default); use `gantline model <name>`.
      Don't use `--pane` or `gantline say` on another pane unless the user asks.
@@ -158,7 +158,7 @@ The hooks are described in Claude Code's [hooks reference](https://code.claude.c
 
 Queued items survive a restart, because the runner outlives the session's process.
 
-The runner refuses to type when a person has a draft in the input box, a dialog is open, or a turn is running. It never presses a key to answer a dialog. `gantline say` has none of these guards: it types into a busy pane, and Claude Code queues the text.
+The runner refuses to type when a person has a draft in the input box, a dialog is open, or a turn is running. It never presses a key to answer a dialog, with one exception: when a queued `/exit` opens "Background work is running" and every task listed is an [mcp-dispatch](https://github.com/justinstimatze/mcp-dispatch) message watch, it picks "Exit and stop tasks". Two things must agree. The description the session gave each task must be one of a few set forms and nothing more, such as `Wait for dispatch messages` or `Arm the dispatch message watch for demo`. And in the process tree, every background shell under that `claude` process must be running `dispatch-wait` with no other command on its line, with as many such shells as listed tasks. When the tree can't be read or doesn't match for five seconds (a statusline or hook command is briefly a shell there too), the dialog waits for a person and `q.log` says why. With any other task in the list, or a list the pane is too short to show whole, the dialog waits for a person. `gantline say` has none of these guards: it types into a busy pane, and Claude Code queues the text.
 
 To check the runner's deliveries, run `gantline audit` (last 24 hours; `--since` sets the window). It compares every keystroke delivery and relaunch against the journal, lists any that happened during a running turn, and exits 1 if there are any.
 
@@ -183,7 +183,7 @@ Each hook is a short Go process. Run 300 times each with `hyperfine` on a loaded
 
 The tests in `e2e/` drive a real Claude Code session through the whole loop. It reads its own status and runs `/context` on itself, reading the panel back from the transcript and from the screen. It compacts itself with a keep list longer than 900 bytes, which tests that long slash commands are typed whole, and then resumes unprompted. It reconnects an MCP server and relaunches itself on another model. Each step is checked against the journal, the queue and files the session wrote, and `gantline audit` runs at the end.
 
-These runs use the Claude Code login and settings of the machine they run on, so run them inside your sandbox. The `e2e` workflow in `.github/workflows/e2e.yml` runs the same tests on a GitHub-hosted macOS or Linux runner, started by hand. It logs in with a `CLAUDE_CODE_OAUTH_TOKEN` repository secret from `claude setup-token`, which uses a Claude subscription, or an `ANTHROPIC_API_KEY` secret, which bills API usage. Each run is one short Haiku session plus a Sonnet relaunch.
+These runs use the Claude Code login and settings of the machine they run on, so run them inside your sandbox. The `e2e` workflow in `.github/workflows/e2e.yml` runs the same tests on a GitHub-hosted macOS or Linux runner, started by hand. It logs in with a `CLAUDE_CODE_OAUTH_TOKEN` repository secret from `claude setup-token`, which uses a Claude subscription, or an `ANTHROPIC_API_KEY` secret, which bills API usage. Each run is one short Haiku session plus a Sonnet relaunch. The scratch project turns off the plugins your user settings enable, since one that holds or rewrites prompts would change what is tested.
 
 ```sh
 # One run in a 200x50 pane, on Haiku:
@@ -203,6 +203,11 @@ GANTLINE_E2E_LIVE=1 go test -tags realclaude ./e2e -run TestSelfControl -count=1
 | `clear` | A self-queued `/clear` starts a new session, and the follow-up reaches it |
 | `restart` | `gantline restart` resumes the same conversation on the same model |
 | `draft` | A person's draft in the box holds the item past the turn end, untouched, until the draft is gone |
+| `exit` | A self-queued `/exit` ends the session after its turn |
+| `exit-watch` | `/exit` with only a dispatch message watch running ends the session |
+| `exit-work` | `/exit` with any other background task running waits for a person |
+| `short-pane` | In a 40x8 pane, `say` and `q` refuse text whose end is off screen; at 40x11 the same text goes in |
+| `exit-mislabelled` | `/exit` waits for a person when a task described as a dispatch message watch is another job |
 | `permission` | An open permission prompt holds the item until a person answers it |
 | `esc` | After an Esc interrupt, which fires no hook, the item waits for the next turn to end |
 | `killed-runner` | A runner killed after typing `/compact` leaves it `unconfirmed`, and the next runner doesn't type it again |
@@ -221,6 +226,8 @@ The unit tests (`go test ./...`) need no Claude Code or login. It runs against a
 
 ## Limits
 
+- **Short panes.** In a pane of about 11 rows or fewer, Claude Code lets the bottom of the pane cut off a box whose text wraps. gantline presses Enter there only when the rows that show include the end of its text. Otherwise it clears the box, says the pane is too short, and `say` exits with an error or the queued item is marked `failed`. The queue runner also waits to start typing until the whole box shows, and an empty box that is cut off counts as no box.
+- **Scrolled boxes.** A box that scrolls to its last rows (`↑ N more`) shows the end of the text, and gantline compares only the rows it can see. Keys lost further back, in rows that have scrolled off the top, go unnoticed.
 - **Startup failures.** On a heavily loaded machine, some Claude Code launches never reach the input box. In one round of testing, about 1 in 6 of 30 drew nothing for 90 seconds and fired no hooks. In another, 3 of 15 exited during startup ([`docs/e2e-results.md`](docs/e2e-results.md)). The test harness answered the folder-trust dialog then, and on macOS it was later caught choosing "No, exit", which ends Claude Code with the same status 1. Whether that explains those exits is unchecked; the cause of the stalls is unknown. If a restart or model switch hits a stall, the item is marked `failed`. The old process is already gone, and the pane holds the stalled new one, which gantline can't drive. Restart it by hand with `claude --resume <session ID>`; `q.log` names the session ID.
 - **A restart replaces the pane's process.** When Claude Code ran under a shell in the pane, the shell is replaced too. The relaunched session runs under gantline, and when it exits the pane starts a new `$SHELL`, with the old shell's history and variables gone.
 - **No Ctrl+Z after a relaunch.** A relaunched session has no job-control shell above it, so Ctrl+Z suspends Claude Code with nothing to bring it back, and the pane stops responding. To recover, run `tmux respawn-pane -k -t <pane>` from another pane, then `claude --resume <session ID>`.
